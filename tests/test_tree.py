@@ -2,7 +2,6 @@
 import json
 import os
 import re
-import shlex
 import signal
 import subprocess
 import sys
@@ -10,9 +9,8 @@ import tempfile
 import time
 import unittest
 import uuid
-from pathlib import Path
 
-from test_watch import Watch, sleeper
+from test_watch import SLEEP, TESTS, Watch
 
 SIZE = r"\d+(?:\.\d)?[KMGT]?"
 
@@ -148,7 +146,7 @@ class TreeTests(unittest.TestCase):
         """Highlight the command name and dim its directory path"""
         for executable in ("/usr/bin/sleep", "sleep", "/path with spaces/my sleep"):
             with self.subTest(executable=executable):
-                proc = subprocess.Popen([executable, "60"], executable=sleeper())
+                proc = subprocess.Popen([executable, "60"], executable=SLEEP)
                 self.addCleanup(proc.wait, timeout=2)
                 self.addCleanup(proc.terminate)
                 output = self.run_terminal("-p", str(proc.pid), lines=2)
@@ -185,53 +183,23 @@ class TreeTests(unittest.TestCase):
     def test_usage_colors_change_at_thresholds(self):
         """Change colors at CPU and memory usage thresholds"""
         # Render controlled snapshots without burning CPU or allocating RAM.
-        source = r'''
-#define main ptree_main
-#include "ptree.c"
-#undef main
-int main(int argc, char **argv) {
-    if (argc != 3) return 2;
-    proc_t old = {.pid = getpid(), .selected = 1, .start_ns = 1};
-    proc_t proc = old;
-    proc.utime_ns = 1000000000ULL * strtoul(argv[1], NULL, 10);
-    proc.rss_bytes = (unsigned long long)strtoul(argv[2], NULL, 10) << 20;
-    snapshot_t previous = {.procs = &old, .n = 1, .sampled_at = {.tv_sec = 1}};
-    snapshot_t current = {.procs = &proc, .n = 1, .sampled_at = {.tv_sec = 101}};
-    buff_t buff = {0};
-    cli_opts_t inputs = {.format = FORMAT_TREE, .color = 1};
-    if (read_system(&inputs, &buff) != 0) return 2;
-    int result = print_trees(stdout, &inputs, &current, &previous, &buff);
-    free(buff.data);
-    return result;
-}
-'''
-        with tempfile.TemporaryDirectory() as directory:
-            path = os.path.join(directory, "render.c")
-            binary = os.path.join(directory, "render")
-            with open(path, "w") as file:
-                file.write(source)
-            build = subprocess.run([
-                *shlex.split(os.environ.get("CC", "cc")), "-std=c99",
-                "-Wall", "-Wextra", "-Wpedantic",
-                "-I", str(Path(__file__).resolve().parent.parent), path, "-o", binary,
-            ], capture_output=True, text=True, timeout=30)
-            self.assertEqual(build.returncode, 0, build.stderr)
-            # RSS is given in MiB.
-            for cpu, mem, cpu_color, mem_color, rss in (
-                    (0, 0, 32, 32, "0"), (49, 99, 32, 32, "99M"),
-                    (50, 100, 33, 33, "100M"), (89, 1023, 33, 33, "1023M"),
-                    (90, 1024, 31, 31, "1.0G"), (200, 4096, 31, 31, "4.0G"),
-                    (0, 1024, 32, 31, "1.0G"), (90, 0, 31, 32, "0"),
-                    (100, 100, 31, 33, "100M"),
-                    (self.max_cpu, 1024 * 1024, 31, 31, "1.0T")):
-                with self.subTest(cpu=cpu, mem=mem):
-                    output = subprocess.check_output([binary, str(cpu), str(mem)],
-                                                     text=True, timeout=3)
-                    self.assertIn(f"\x1b[{cpu_color}m{cpu:{self.cpu_width}.1f}\x1b[0m "
-                                  f"\x1b[{mem_color}m{rss:>5}\x1b[0m", output)
-                    header, row = self.plain(output).splitlines()
-                    self.assertEqual(header, self.header)
-                    self.assertEqual(row.index(binary), header.index("COMMAND"))
+        binary = str(TESTS / "render")
+        # RSS is given in MiB.
+        for cpu, mem, cpu_color, mem_color, rss in (
+                (0, 0, 32, 32, "0"), (49, 99, 32, 32, "99M"),
+                (50, 100, 33, 33, "100M"), (89, 1023, 33, 33, "1023M"),
+                (90, 1024, 31, 31, "1.0G"), (200, 4096, 31, 31, "4.0G"),
+                (0, 1024, 32, 31, "1.0G"), (90, 0, 31, 32, "0"),
+                (100, 100, 31, 33, "100M"),
+                (self.max_cpu, 1024 * 1024, 31, 31, "1.0T")):
+            with self.subTest(cpu=cpu, mem=mem):
+                output = subprocess.check_output([binary, str(cpu), str(mem)],
+                                                 text=True, timeout=3)
+                self.assertIn(f"\x1b[{cpu_color}m{cpu:{self.cpu_width}.1f}\x1b[0m "
+                              f"\x1b[{mem_color}m{rss:>5}\x1b[0m", output)
+                header, row = self.plain(output).splitlines()
+                self.assertEqual(header, self.header)
+                self.assertEqual(row.index(binary), header.index("COMMAND"))
 
     def test_terminal_pid_lists_remain_plain(self):
         """Print PID lists in plain text even on a terminal"""
@@ -381,7 +349,7 @@ int main(int argc, char **argv) {
                       terminal=True, cols=1000)
         watch.expect_frame(b"")
         for _ in range(2):
-            proc = subprocess.Popen([token, "60"], executable=sleeper())
+            proc = subprocess.Popen([token, "60"], executable=SLEEP)
             self.addCleanup(proc.wait, timeout=2)
             self.addCleanup(proc.terminate)
             frame = b""
@@ -398,7 +366,7 @@ int main(int argc, char **argv) {
 
     def test_watch_wraps_complete_unicode_characters_by_display_width(self):
         """Wrap Unicode by display width and keep characters intact"""
-        proc = subprocess.Popen(["éé界e\u0301", "60"], executable=sleeper())
+        proc = subprocess.Popen(["éé界e\u0301", "60"], executable=SLEEP)
         self.addCleanup(proc.wait, timeout=2)
         self.addCleanup(proc.terminate)
         command_column = self.header.index("COMMAND")
@@ -415,7 +383,7 @@ int main(int argc, char **argv) {
     def test_watch_display_locale_does_not_change_filter_matching(self):
         """Keep C-locale regex matching with a Unicode display environment"""
         token = "ptree-locale-" + uuid.uuid4().hex
-        proc = subprocess.Popen(["é" + token, "60"], executable=sleeper())
+        proc = subprocess.Popen(["é" + token, "60"], executable=SLEEP)
         self.addCleanup(proc.wait, timeout=2)
         self.addCleanup(proc.terminate)
         watch = Watch(self, ["--watch=0.05", "-f", f"^[[:alpha:]]{re.escape(token)} 60$"],

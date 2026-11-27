@@ -2,3 +2,6 @@
 ptree
 .ptree-commit
 __pycache__/
+tests/snapshot
+tests/render
+tests/sleep

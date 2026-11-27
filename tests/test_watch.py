@@ -1,55 +1,22 @@
 #!/usr/bin/env python3
-import atexit
 import fcntl
-import functools
 import os
 import pty
 import select
-import shlex
-import shutil
 import signal
 import struct
 import subprocess
 import sys
-import tempfile
 import termios
 import time
 import unittest
 import uuid
+from pathlib import Path
 
 
 CLEAR = b"\x1b[H\x1b[J"
-
-SLEEPER_SOURCE = r'''
-#define _POSIX_C_SOURCE 200809L
-#include <stdlib.h>
-#include <unistd.h>
-int main(int argc, char **argv) {
-    if (argc != 2) return 2;
-    sleep((unsigned)atoi(argv[1]));
-    return 0;
-}
-'''
-
-
-@functools.lru_cache(maxsize=None)
-def sleeper():
-    """Build a sleep stand-in that keeps any argv[0], named sleep.
-
-    Run it as Popen([argv0, seconds], executable=sleeper()). The system sleep
-    can't be used this way: uutils coreutils exits when argv[0] doesn't name
-    the utility.
-    """
-    directory = tempfile.mkdtemp(prefix="ptree-sleeper-")
-    atexit.register(shutil.rmtree, directory, ignore_errors=True)
-    source = os.path.join(directory, "sleeper.c")
-    binary = os.path.join(directory, "sleep")
-    with open(source, "w") as file:
-        file.write(SLEEPER_SOURCE)
-    subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-std=c99",
-                    "-Wall", "-Wextra", "-Wpedantic", source, "-o", binary],
-                   check=True, capture_output=True, timeout=30)
-    return binary
+TESTS = Path(__file__).resolve().parent
+SLEEP = str(TESTS / "sleep")
 
 
 class Watch:
@@ -194,7 +161,7 @@ class WatchTests(unittest.TestCase):
         token = "ptree-watch-" + uuid.uuid4().hex
         watch = Watch(self, ["--watch=0.05", "--list", "-f", f"^{token} 60$"], terminal=True)
         watch.expect_frame(b"")
-        root = self.process([token, "60"], executable=sleeper())
+        root = self.process([token, "60"], executable=SLEEP)
         watch.expect_frame(f"{root.pid}\r\n".encode())
         root.terminate()
         root.wait(timeout=2)
