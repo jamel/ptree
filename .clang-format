@@ -7,6 +7,7 @@ TabWidth: 8
 UseTab: Always
 ColumnLimit: 80
 BreakBeforeBraces: Linux
+InsertBraces: true
 AllowShortBlocksOnASingleLine: false
 AllowShortFunctionsOnASingleLine: None
 AllowShortIfStatementsOnASingleLine: Never
