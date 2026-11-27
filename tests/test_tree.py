@@ -12,7 +12,7 @@ import unittest
 import uuid
 from pathlib import Path
 
-from test_watch import Watch
+from test_watch import Watch, sleeper
 
 SIZE = r"\d+(?:\.\d)?[KMGT]?"
 
@@ -148,7 +148,7 @@ class TreeTests(unittest.TestCase):
         """Highlight the command name and dim its directory path"""
         for executable in ("/usr/bin/sleep", "sleep", "/path with spaces/my sleep"):
             with self.subTest(executable=executable):
-                proc = subprocess.Popen([executable, "60"], executable="/usr/bin/sleep")
+                proc = subprocess.Popen([executable, "60"], executable=sleeper())
                 self.addCleanup(proc.wait, timeout=2)
                 self.addCleanup(proc.terminate)
                 output = self.run_terminal("-p", str(proc.pid), lines=2)
@@ -381,7 +381,7 @@ int main(int argc, char **argv) {
                       terminal=True, cols=1000)
         watch.expect_frame(b"")
         for _ in range(2):
-            proc = subprocess.Popen([token, "60"], executable="/usr/bin/sleep")
+            proc = subprocess.Popen([token, "60"], executable=sleeper())
             self.addCleanup(proc.wait, timeout=2)
             self.addCleanup(proc.terminate)
             frame = b""
@@ -398,7 +398,7 @@ int main(int argc, char **argv) {
 
     def test_watch_wraps_complete_unicode_characters_by_display_width(self):
         """Wrap Unicode by display width and keep characters intact"""
-        proc = subprocess.Popen(["éé界e\u0301", "60"], executable="/usr/bin/sleep")
+        proc = subprocess.Popen(["éé界e\u0301", "60"], executable=sleeper())
         self.addCleanup(proc.wait, timeout=2)
         self.addCleanup(proc.terminate)
         command_column = self.header.index("COMMAND")
@@ -415,7 +415,7 @@ int main(int argc, char **argv) {
     def test_watch_display_locale_does_not_change_filter_matching(self):
         """Keep C-locale regex matching with a Unicode display environment"""
         token = "ptree-locale-" + uuid.uuid4().hex
-        proc = subprocess.Popen(["é" + token, "60"], executable="/usr/bin/sleep")
+        proc = subprocess.Popen(["é" + token, "60"], executable=sleeper())
         self.addCleanup(proc.wait, timeout=2)
         self.addCleanup(proc.terminate)
         watch = Watch(self, ["--watch=0.05", "-f", f"^[[:alpha:]]{re.escape(token)} 60$"],
@@ -423,6 +423,7 @@ int main(int argc, char **argv) {
         # C.UTF-8 considers é alphabetic; the CLI's C-locale regex does not.
         self.assertEqual(watch.frame(), b"")
         self.assertEqual(watch.frame(), b"")
+        self.assertIsNone(proc.poll(), "the unmatched process must still be running")
 
     def test_empty_selection_and_removed_tree_options(self):
         """Report no matches and reject removed tree options"""
