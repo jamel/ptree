@@ -43,8 +43,10 @@ typedef struct {
 	pid_t pid;
 	pid_t ppid;
 	int selected;
-	unsigned long long utime, stime, starttime;
-	long rss;
+	int usage_hidden; /* CPU and RSS unreadable; 0 = readable */
+	unsigned long long utime_ns, stime_ns; /* CPU time */
+	unsigned long long start_ns; /* start time, ns since boot */
+	unsigned long long rss_bytes;
 	char comm[256];
 	size_t order; /* position in the /proc scan */
 	/* table indices or SIZE_MAX, linked by print_trees */
@@ -83,7 +85,6 @@ typedef struct {
 	int watch;
 	struct timespec interval;
 	/* System values for tree output, read once per run by read_system. */
-	long ticks, page_size;
 	int pid_width, cpu_width, mem_width;
 } cli_opts_t;
 
@@ -156,15 +157,18 @@ static int buff_read_file(buff_t *buff, const char *path)
 /* --- Scanning /proc ----------------------------------------------------- */
 
 /*
- * Read the parent, CPU times, resident pages, and name from /proc/<pid>/stat.
- * Returns whether the process was there to read.
+ * Read the parent, CPU times, resident memory, and name from /proc/<pid>/stat,
+ * converting clock ticks to nanoseconds and pages to bytes. Returns whether
+ * the process was there to read.
  *
  * The "stat" file has the form:
  *   <pid> (<comm>) <state> <ppid> ...
  * where <comm> may itself contain spaces and parentheses. To parse safely
  * we locate the LAST ')' and read fields after it.
  */
-static int read_stat(pid_t pid, proc_t *proc, buff_t *buff)
+static int read_stat(pid_t pid, proc_t *proc, buff_t *buff,
+		     unsigned long long ns_per_tick,
+		     unsigned long long page_size)
 {
 	char path[64];
 	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
@@ -180,19 +184,24 @@ static int read_stat(pid_t pid, proc_t *proc, buff_t *buff)
 
 	char state;
 	int ppid;
+	unsigned long long utime, stime, starttime;
+	long rss;
 	if (sscanf(rparen + 1,
 		   " %c %d"
 		   " %*s %*s %*s %*s %*s %*s %*s %*s %*s" /* fields 5-13 */
 		   " %llu %llu" /* utime, stime */
 		   " %*s %*s %*s %*s %*s %*s" /* fields 16-21 */
 		   " %llu %*s %ld", /* starttime, vsize, rss */
-		   &state, &ppid, &proc->utime, &proc->stime, &proc->starttime,
-		   &proc->rss) != 6) {
+		   &state, &ppid, &utime, &stime, &starttime, &rss) != 6) {
 		return 0;
 	}
 
 	proc->pid = pid;
 	proc->ppid = (pid_t)ppid;
+	proc->utime_ns = utime * ns_per_tick;
+	proc->stime_ns = stime * ns_per_tick;
+	proc->start_ns = starttime * ns_per_tick;
+	proc->rss_bytes = rss > 0 ? (unsigned long long)rss * page_size : 0;
 	snprintf(proc->comm, sizeof(proc->comm), "%.*s",
 		 (int)(rparen - lparen - 1), lparen + 1);
 
@@ -314,6 +323,15 @@ static void sort_procs(proc_t *procs, size_t n)
 static int collect_procs(snapshot_t *out, pid_t root, const regex_t *filter,
 			 buff_t *buff)
 {
+	long ticks = sysconf(_SC_CLK_TCK);
+	long page_size = sysconf(_SC_PAGESIZE);
+	if (ticks <= 0 || page_size <= 0) {
+		errno = EIO;
+		return -1;
+	}
+	unsigned long long ns_per_tick =
+		1000000000ULL / (unsigned long long)ticks;
+
 	DIR *d = opendir("/proc");
 	if (!d) {
 		return -1;
@@ -333,7 +351,8 @@ static int collect_procs(snapshot_t *out, pid_t root, const regex_t *filter,
 		buff_reserve(&table, (n + 1) * sizeof(proc_t));
 		proc_t *proc = (proc_t *)table.data + n;
 		*proc = (proc_t){ 0 };
-		if (!read_stat(pid, proc, buff)) {
+		if (!read_stat(pid, proc, buff, ns_per_tick,
+			       (unsigned long long)page_size)) {
 			continue; /* process gone, skip */
 		}
 		if (filter) {
@@ -450,8 +469,9 @@ static void format_size(char *text, size_t size, unsigned long long bytes)
 		 units[unit]);
 }
 
+/* Only called for processes whose usage is readable. */
 static double cpu_usage(const proc_t *proc, const snapshot_t *previous,
-			long ticks, double uptime, double interval)
+			double uptime, double interval)
 {
 	/* Watch frames use the CPU time consumed since the last scan. */
 	if (interval > 0) {
@@ -459,22 +479,27 @@ static double cpu_usage(const proc_t *proc, const snapshot_t *previous,
 			find_proc(previous->procs, previous->n, proc->pid);
 		if (index != SIZE_MAX) {
 			const proc_t *old = &previous->procs[index];
-			/* A reused PID belongs to a different process. */
-			if (old->starttime == proc->starttime &&
-			    proc->utime >= old->utime &&
-			    proc->stime >= old->stime) {
-				double used =
-					(double)(proc->utime - old->utime) +
-					(double)(proc->stime - old->stime);
-				return 100.0 * used / ticks / interval;
+			/* A reused PID belongs to a different process, and a
+			 * hidden sample has no counters to subtract. */
+			if (!old->usage_hidden &&
+			    old->start_ns == proc->start_ns &&
+			    proc->utime_ns >= old->utime_ns &&
+			    proc->stime_ns >= old->stime_ns) {
+				double used_ns = (double)(proc->utime_ns -
+							  old->utime_ns) +
+						 (double)(proc->stime_ns -
+							  old->stime_ns);
+				return 100.0 * used_ns / 1e9 / interval;
 			}
 		}
 	}
 
 	/* One-shot output and a process's first sample use the lifetime average. */
-	double elapsed = uptime - (double)proc->starttime / ticks;
-	return elapsed > 0 ? 100.0 * ((double)proc->utime + proc->stime) /
-				     ticks / elapsed :
+	double elapsed = uptime - (double)proc->start_ns / 1e9;
+	return elapsed > 0 ? 100.0 *
+				     ((double)proc->utime_ns +
+				      (double)proc->stime_ns) /
+				     1e9 / elapsed :
 			     0;
 }
 
@@ -518,23 +543,25 @@ static int print_forest(FILE *out, const cli_opts_t *inputs,
 		command_name_t name = { 0 };
 		int readable = read_cmdline(proc->pid, buff, proc->comm,
 					    color ? &name : NULL);
-		double cpu = cpu_usage(proc, previous, inputs->ticks, uptime,
-				       interval);
-		unsigned long long bytes = 0;
-		if (proc->rss > 0) {
-			bytes = (unsigned long long)proc->rss *
-				(unsigned long long)inputs->page_size;
+		fprintf(out, "%s%*d%s ", color ? "\033[36m" : "",
+			inputs->pid_width, (int)proc->pid, reset);
+		if (proc->usage_hidden) {
+			fprintf(out, "%*s %*s ", inputs->cpu_width, "-",
+				inputs->mem_width, "-");
+		} else {
+			double cpu =
+				cpu_usage(proc, previous, uptime, interval);
+			unsigned long long bytes = proc->rss_bytes;
+			char rss[16];
+			format_size(rss, sizeof(rss), bytes);
+			fprintf(out, "%s%*.1f%s %s%*s%s ",
+				color ? usage_color(cpu, 50, 90) : "",
+				inputs->cpu_width, cpu, reset,
+				color ? usage_color((double)bytes, 100 << 20,
+						    1 << 30) :
+					"",
+				inputs->mem_width, rss, reset);
 		}
-		char rss[16];
-		format_size(rss, sizeof(rss), bytes);
-		fprintf(out, "%s%*d%s %s%*.1f%s %s%*s%s ",
-			color ? "\033[36m" : "", inputs->pid_width,
-			(int)proc->pid, reset,
-			color ? usage_color(cpu, 50, 90) : "",
-			inputs->cpu_width, cpu, reset,
-			color ? usage_color((double)bytes, 100 << 20, 1 << 30) :
-				"",
-			inputs->mem_width, rss, reset);
 		if (color && depth) {
 			fputs("\033[2m", out);
 		}
@@ -939,11 +966,9 @@ static int refresh(const cli_opts_t *inputs, int terminal, snapshot_t *previous,
 /* Read the system values that tree output uses for the whole run. */
 static int read_system(cli_opts_t *inputs, buff_t *buff)
 {
-	inputs->ticks = sysconf(_SC_CLK_TCK);
-	inputs->page_size = sysconf(_SC_PAGESIZE);
 	long ncores = sysconf(_SC_NPROCESSORS_ONLN);
 
-	if (inputs->ticks <= 0 || inputs->page_size <= 0 || ncores <= 0) {
+	if (ncores <= 0) {
 		errno = EIO;
 		return -1;
 	}

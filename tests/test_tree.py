@@ -191,12 +191,10 @@ class TreeTests(unittest.TestCase):
 #undef main
 int main(int argc, char **argv) {
     if (argc != 3) return 2;
-    long ticks = sysconf(_SC_CLK_TCK);
-    proc_t old = {.pid = getpid(), .selected = 1, .starttime = 1};
+    proc_t old = {.pid = getpid(), .selected = 1, .start_ns = 1};
     proc_t proc = old;
-    proc.utime = (unsigned long long)ticks * strtoul(argv[1], NULL, 10);
-    /* Whole MiB are whole pages for every Linux page size. */
-    proc.rss = (strtol(argv[2], NULL, 10) << 20) / sysconf(_SC_PAGESIZE);
+    proc.utime_ns = 1000000000ULL * strtoul(argv[1], NULL, 10);
+    proc.rss_bytes = (unsigned long long)strtoul(argv[2], NULL, 10) << 20;
     snapshot_t previous = {.procs = &old, .n = 1, .sampled_at = {.tv_sec = 1}};
     snapshot_t current = {.procs = &proc, .n = 1, .sampled_at = {.tv_sec = 101}};
     buff_t buff = {0};

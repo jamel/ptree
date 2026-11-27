@@ -172,9 +172,9 @@ static int run(int argc, char **argv, buff_t *buff) {
     };
     size_t n = sizeof(procs) / sizeof(*procs);
     for (size_t i = 0; i < n; i++) {
-        procs[i].starttime = 90000;
-        procs[i].utime = 1000;
-        procs[i].rss = 100;
+        procs[i].start_ns = 900000000000ULL;
+        procs[i].utime_ns = 10000000000ULL;
+        procs[i].rss_bytes = 409600;
         strcpy(procs[i].comm, "process");
     }
     snapshot_t current = {.procs = procs, .n = n, .sampled_at = {.tv_sec = 10}};
@@ -243,16 +243,20 @@ static int run(int argc, char **argv, buff_t *buff) {
             procs[i].ppid = 0;
             procs[i].selected = 1;
         }
-        procs[3].stime = 100;
+        procs[3].stime_ns = 1000000000ULL;
         sort_procs(procs, current.n);
         proc_t old[] = {
-            {.pid = 10, .starttime = 90000, .utime = 900},
-            {.pid = 20, .starttime = 89999, .utime = 900},
-            {.pid = 30, .starttime = 90000, .utime = 1001},
-            {.pid = 40, .starttime = 90000, .utime = 900, .stime = 101},
-            {.pid = 60, .starttime = 90000, .utime = 950},
+            {.pid = 10, .start_ns = 900000000000ULL, .utime_ns = 9000000000ULL},
+            {.pid = 20, .start_ns = 899990000000ULL, .utime_ns = 9000000000ULL},
+            {.pid = 30, .start_ns = 900000000000ULL, .utime_ns = 10010000000ULL},
+            {.pid = 40, .start_ns = 900000000000ULL, .utime_ns = 9000000000ULL,
+             .stime_ns = 1010000000ULL},
+            {.pid = 50, .start_ns = 900000000000ULL, .utime_ns = 9000000000ULL,
+             .usage_hidden = 1},
+            {.pid = 60, .start_ns = 900000000000ULL, .utime_ns = 9500000000ULL},
         };
-        snapshot_t previous = {.procs = old, .n = 5, .sampled_at = {.tv_sec = 9}};
+        snapshot_t previous = {.procs = old, .n = sizeof(old) / sizeof(*old),
+                               .sampled_at = {.tv_sec = 9}};
         if (strcmp(argv[1], "cpu-after-empty-frame") == 0) {
             fixture_scan = 1;
             snapshot_t empty = {0};
@@ -270,6 +274,17 @@ static int run(int argc, char **argv, buff_t *buff) {
         if (strcmp(argv[1], "cpu-empty") == 0) previous.n = 0;
         return print_trees(stdout, &tree, &current,
                            strcmp(argv[1], "cpu-first") == 0 ? NULL : &previous, buff);
+    }
+    if (strncmp(argv[1], "usage-hidden", 12) == 0) {
+        current.n = 2;
+        procs[0].pid = 10;
+        procs[0].ppid = 0;
+        procs[0].selected = 1;
+        procs[1] = (proc_t){.pid = 20, .ppid = 10, .usage_hidden = 1};
+        strcpy(procs[1].comm, "process");
+        sort_procs(procs, current.n);
+        tree.color = strcmp(argv[1], "usage-hidden-color") == 0;
+        return print_trees(stdout, &tree, &current, NULL, buff);
     }
     sort_procs(procs, n);
     const cli_opts_t *inputs = strcmp(argv[1], "comma") == 0 ? &comma
@@ -351,6 +366,15 @@ class SnapshotTests(unittest.TestCase):
     def test_system_values_are_read_once_per_run(self):
         """Read pid_max once for all the frames of a run"""
         self.assertEqual(self.run_snapshot("system-once").splitlines()[-1], "pid_max reads: 1")
+
+    def test_hidden_usage_renders_dashes(self):
+        """Show uncolored dashes for CPU and RSS that cannot be read"""
+        self.assertEqual(self.run_snapshot("usage-hidden"),
+                         "    PID  %CPU   RSS COMMAND\n"
+                         "     10  10.0  400K [process]\n"
+                         "     20     -     -  \\_ [process]\n")
+        self.assertIn("\x1b[36m     20\x1b[0m     -     - ",
+                      self.run_snapshot("usage-hidden-color"))
 
     def cpu_values(self, mode):
         return [float(line.split()[1]) for line in self.run_snapshot(mode).splitlines()[1:]]

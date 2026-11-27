@@ -55,8 +55,8 @@ int main(int argc, char **argv)
 			.pid = SYNTHETIC_PID + (pid_t)i,
 			.ppid = i ? SYNTHETIC_PID + (pid_t)((i - 1) / 2) : 0,
 			.selected = i == 0,
-			.starttime = 1,
-			.utime = 100,
+			.start_ns = 1,
+			.utime_ns = 1000000000ULL,
 		};
 		strcpy(procs[i].comm, "benchmark");
 		old[i] = procs[i];
@@ -73,12 +73,9 @@ int main(int argc, char **argv)
 		.sampled_at = { .tv_sec = 1 },
 	};
 
-	proc_t self = { 0 };
+	proc_t self = { .pid = getpid() };
 	buff_t buff = { 0 };
-
-	if (read_stat(getpid(), &self, &buff) != 1) {
-		return 1;
-	}
+	strcpy(self.comm, "benchmark");
 
 	cli_opts_t inputs = {
 		.format = strcmp(mode, "list") == 0 ? FORMAT_LINES :
