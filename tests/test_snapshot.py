@@ -58,8 +58,8 @@ class SnapshotTests(unittest.TestCase):
         ])
 
     def test_system_values_are_read_once_per_run(self):
-        """Read pid_max once for all the frames of a run"""
-        self.assertEqual(self.run_snapshot("system-once").splitlines()[-1], "pid_max reads: 1")
+        """Read system values once for all the frames of a run"""
+        self.assertEqual(self.run_snapshot("system-once").splitlines()[-1], "system reads: 1")
 
     def test_hidden_usage_renders_dashes(self):
         """Show uncolored dashes for CPU and RSS that cannot be read"""

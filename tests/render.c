@@ -17,7 +17,7 @@ int main(int argc, char **argv)
 	proc_t old = { .pid = getpid(), .selected = 1, .start_ns = 1 };
 	proc_t proc = old;
 	proc.utime_ns = 1000000000ULL * strtoul(argv[1], NULL, 10);
-	proc.rss_bytes = (unsigned long long)strtoul(argv[2], NULL, 10) << 20;
+	proc.rss_bytes = (uint64_t)strtoul(argv[2], NULL, 10) << 20;
 	snapshot_t previous = {
 		.procs = &old,
 		.n = 1,
@@ -35,7 +35,7 @@ int main(int argc, char **argv)
 	}
 
 	int result = print_trees(stdout, &inputs, &current, &previous, &buff);
-	free(buff.data);
+	buff_free(&buff);
 
 	return result;
 }

@@ -1,0 +1,229 @@
+/*
+ * The Linux backend: processes, command lines, uptime, and system values
+ * come from /proc.
+ */
+
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+
+#include <ctype.h>
+#include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "proc.h"
+
+struct proc_scan {
+	DIR *dir;
+	uint64_t ns_per_tick;
+	uint64_t page_size;
+};
+
+/*
+ * Replace the contents with the whole file, NUL-terminated. Returns whether
+ * the file could be read; errno describes a failure.
+ */
+static int buff_read_file(const char *path, buff_t *buff)
+{
+	int fd = open(path, O_RDONLY);
+	if (fd < 0) {
+		return 0;
+	}
+
+	ssize_t count;
+	buff->len = 0;
+
+	for (;;) {
+		buff_reserve(buff, buff->len + 2); /* one byte and the NUL */
+		count = read(fd, buff->data + buff->len,
+			     buff->cap - buff->len - 1);
+		if (count <= 0) {
+			break;
+		}
+		buff->len += (size_t)count;
+	}
+
+	int error = errno;
+	close(fd);
+	errno = error;
+	buff->data[buff->len] = '\0';
+
+	return count == 0;
+}
+
+/*
+ * Read the parent, CPU times, resident memory, and name from /proc/<pid>/stat,
+ * converting clock ticks to nanoseconds and pages to bytes. Returns whether
+ * the process was there to read.
+ *
+ * The "stat" file has the form:
+ *   <pid> (<comm>) <state> <ppid> ...
+ * where <comm> may itself contain spaces and parentheses. To parse safely
+ * we locate the LAST ')' and read fields after it.
+ */
+static int read_stat(pid_t pid, uint64_t ns_per_tick, uint64_t page_size,
+		     proc_t *proc, buff_t *buff)
+{
+	char path[64];
+	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
+	if (!buff_read_file(path, buff)) {
+		return 0;
+	}
+
+	char *lparen = strchr(buff->data, '(');
+	char *rparen = strrchr(buff->data, ')');
+	if (!lparen || !rparen || rparen <= lparen) {
+		return 0;
+	}
+
+	char state;
+	int ppid;
+	uint64_t utime, stime, starttime;
+	long rss;
+	if (sscanf(rparen + 1,
+		   " %c %d"
+		   " %*s %*s %*s %*s %*s %*s %*s %*s %*s" /* fields 5-13 */
+		   " %" SCNu64 " %" SCNu64 /* utime, stime */
+		   " %*s %*s %*s %*s %*s %*s" /* fields 16-21 */
+		   " %" SCNu64 " %*s %ld", /* starttime, vsize, rss */
+		   &state, &ppid, &utime, &stime, &starttime, &rss) != 6) {
+		return 0;
+	}
+
+	proc->pid = pid;
+	proc->ppid = (pid_t)ppid;
+	proc->utime_ns = utime * ns_per_tick;
+	proc->stime_ns = stime * ns_per_tick;
+	proc->start_ns = starttime * ns_per_tick;
+	proc->rss_bytes = rss > 0 ? (uint64_t)rss * page_size : 0;
+	snprintf(proc->comm, sizeof(proc->comm), "%.*s",
+		 (int)(rparen - lparen - 1), lparen + 1);
+
+	return 1;
+}
+
+static int is_all_digits(const char *s)
+{
+	if (!*s) {
+		return 0;
+	}
+
+	for (; *s; ++s) {
+		if (!isdigit((unsigned char)*s)) {
+			return 0;
+		}
+	}
+
+	return 1;
+}
+
+proc_scan_t *proc_scan_open(void)
+{
+	long ticks = sysconf(_SC_CLK_TCK);
+	long page_size = sysconf(_SC_PAGESIZE);
+	if (ticks <= 0 || page_size <= 0) {
+		errno = EIO;
+		return NULL;
+	}
+
+	DIR *dir = opendir("/proc");
+	if (!dir) {
+		return NULL;
+	}
+
+	proc_scan_t *scan = xrealloc(NULL, sizeof(*scan));
+	*scan = (proc_scan_t){
+		.dir = dir,
+		.ns_per_tick = 1000000000 / (uint64_t)ticks,
+		.page_size = (uint64_t)page_size,
+	};
+
+	return scan;
+}
+
+int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
+{
+	struct dirent *e;
+
+	/* Skip entries that aren't processes, and processes that have gone. */
+	while ((e = readdir(scan->dir)) != NULL) {
+		if (!is_all_digits(e->d_name)) {
+			continue;
+		}
+
+		pid_t pid = (pid_t)atoi(e->d_name);
+		if (read_stat(pid, scan->ns_per_tick, scan->page_size, proc,
+			      buff)) {
+			return 1;
+		}
+	}
+
+	return 0;
+}
+
+void proc_scan_close(proc_scan_t *scan)
+{
+	closedir(scan->dir);
+	free(scan);
+}
+
+int proc_read_cmdline(pid_t pid, buff_t *buff)
+{
+	char path[64];
+	snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+
+	if (!buff_read_file(path, buff)) {
+		return 0;
+	}
+
+	if (buff->len > 0 && buff->data[buff->len - 1] == '\0') {
+		buff->len--;
+	}
+
+	return 1;
+}
+
+int proc_uptime(double *seconds, buff_t *buff)
+{
+	if (!buff_read_file("/proc/uptime", buff)) {
+		return -1;
+	}
+
+	if (sscanf(buff->data, "%lf", seconds) != 1) {
+		errno = EIO;
+		return -1;
+	}
+
+	return 0;
+}
+
+int proc_read_system(proc_system_t *sys, buff_t *buff)
+{
+	long ncores = sysconf(_SC_NPROCESSORS_ONLN);
+
+	if (ncores <= 0) {
+		errno = EIO;
+		return -1;
+	}
+
+	/* pid_max is the allocation wrap value; use the PID type's limit if hidden. */
+	int pid_max;
+	if (!buff_read_file("/proc/sys/kernel/pid_max", buff) ||
+	    sscanf(buff->data, "%d", &pid_max) != 1 || pid_max <= 1) {
+		pid_max = INT32_MAX;
+	}
+
+	*sys = (proc_system_t){
+		.ncores = ncores,
+		.pid_max = pid_max,
+		.name_max = 15,
+	};
+
+	return 0;
+}

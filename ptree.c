@@ -4,18 +4,18 @@
  * Usage: ptree [OPTIONS] (-p <pid> | -f <pattern>)
  * Filters are extended regular expressions matched against full command lines.
  *
- * Walks /proc once to build a flat (pid, ppid) table, then BFS-traverses
- * from the given or matching roots.
+ * Scans the processes once through the OS backend (proc.h) to build a flat
+ * (pid, ppid) table, then BFS-traverses from the given or matching roots.
  */
 
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 
 #include <ctype.h>
-#include <dirent.h>
 #include <errno.h>
-#include <fcntl.h>
 #include <getopt.h>
+#include <inttypes.h>
+#include <limits.h>
 #include <locale.h>
 #include <math.h>
 #include <regex.h>
@@ -29,6 +29,9 @@
 #include <unistd.h>
 #include <wchar.h>
 
+#include "mem.h"
+#include "proc.h"
+
 #ifndef PTREE_GIT_COMMIT
 #define PTREE_GIT_COMMIT "unknown"
 #endif
@@ -40,20 +43,6 @@
 /* --- Types -------------------------------------------------------------- */
 
 typedef struct {
-	pid_t pid;
-	pid_t ppid;
-	int selected;
-	int usage_hidden; /* CPU and RSS unreadable; 0 = readable */
-	unsigned long long utime_ns, stime_ns; /* CPU time */
-	unsigned long long start_ns; /* start time, ns since boot */
-	unsigned long long rss_bytes;
-	char comm[256];
-	size_t order; /* position in the /proc scan */
-	/* table indices or SIZE_MAX, linked by print_trees */
-	size_t parent, child, sibling;
-} proc_t;
-
-typedef struct {
 	proc_t *procs;
 	size_t n;
 	size_t matched; /* processes the scan selected */
@@ -63,12 +52,6 @@ typedef struct {
 typedef struct {
 	size_t start, end;
 } command_name_t;
-
-/* Growable storage. The owner frees data and may reuse its capacity. */
-typedef struct {
-	char *data;
-	size_t len, cap;
-} buff_t;
 
 typedef enum {
 	FORMAT_TREE,
@@ -86,6 +69,7 @@ typedef struct {
 	struct timespec interval;
 	/* System values for tree output, read once per run by read_system. */
 	int pid_width, cpu_width, mem_width;
+	size_t name_max;
 } cli_opts_t;
 
 typedef enum {
@@ -94,143 +78,16 @@ typedef enum {
 	PARSE_ERROR,
 } parse_result_t;
 
-/* --- Growable buffer ---------------------------------------------------- */
-
-/* Running out of memory is not recoverable here: report it and stop. */
-static void *xrealloc(void *data, size_t size)
-{
-	data = realloc(data, size);
-	if (!data) {
-		fputs("ptree: out of memory\n", stderr);
-		exit(1);
-	}
-
-	return data;
-}
-
-/* Make room for at least size bytes, doubling so repeated growth stays cheap. */
-static void buff_reserve(buff_t *buff, size_t size)
-{
-	if (size <= buff->cap) {
-		return;
-	}
-	size_t cap = buff->cap ? buff->cap : 4096;
-	while (cap < size) {
-		cap *= 2;
-	}
-	buff->data = xrealloc(buff->data, cap);
-	buff->cap = cap;
-}
-
-/*
- * Replace the contents with the whole file, NUL-terminated. Returns whether
- * the file could be read; errno describes a failure.
- */
-static int buff_read_file(buff_t *buff, const char *path)
-{
-	int fd = open(path, O_RDONLY);
-	if (fd < 0) {
-		return 0;
-	}
-
-	ssize_t count;
-	buff->len = 0;
-
-	for (;;) {
-		buff_reserve(buff, buff->len + 2); /* one byte and the NUL */
-		count = read(fd, buff->data + buff->len,
-			     buff->cap - buff->len - 1);
-		if (count <= 0) {
-			break;
-		}
-		buff->len += (size_t)count;
-	}
-
-	int error = errno;
-	close(fd);
-	errno = error;
-	buff->data[buff->len] = '\0';
-
-	return count == 0;
-}
-
-/* --- Scanning /proc ----------------------------------------------------- */
-
-/*
- * Read the parent, CPU times, resident memory, and name from /proc/<pid>/stat,
- * converting clock ticks to nanoseconds and pages to bytes. Returns whether
- * the process was there to read.
- *
- * The "stat" file has the form:
- *   <pid> (<comm>) <state> <ppid> ...
- * where <comm> may itself contain spaces and parentheses. To parse safely
- * we locate the LAST ')' and read fields after it.
- */
-static int read_stat(pid_t pid, proc_t *proc, buff_t *buff,
-		     unsigned long long ns_per_tick,
-		     unsigned long long page_size)
-{
-	char path[64];
-	snprintf(path, sizeof(path), "/proc/%d/stat", (int)pid);
-	if (!buff_read_file(buff, path)) {
-		return 0;
-	}
-
-	char *lparen = strchr(buff->data, '(');
-	char *rparen = strrchr(buff->data, ')');
-	if (!lparen || !rparen || rparen <= lparen) {
-		return 0;
-	}
-
-	char state;
-	int ppid;
-	unsigned long long utime, stime, starttime;
-	long rss;
-	if (sscanf(rparen + 1,
-		   " %c %d"
-		   " %*s %*s %*s %*s %*s %*s %*s %*s %*s" /* fields 5-13 */
-		   " %llu %llu" /* utime, stime */
-		   " %*s %*s %*s %*s %*s %*s" /* fields 16-21 */
-		   " %llu %*s %ld", /* starttime, vsize, rss */
-		   &state, &ppid, &utime, &stime, &starttime, &rss) != 6) {
-		return 0;
-	}
-
-	proc->pid = pid;
-	proc->ppid = (pid_t)ppid;
-	proc->utime_ns = utime * ns_per_tick;
-	proc->stime_ns = stime * ns_per_tick;
-	proc->start_ns = starttime * ns_per_tick;
-	proc->rss_bytes = rss > 0 ? (unsigned long long)rss * page_size : 0;
-	snprintf(proc->comm, sizeof(proc->comm), "%.*s",
-		 (int)(rparen - lparen - 1), lparen + 1);
-
-	return 1;
-}
-
-static int is_all_digits(const char *s)
-{
-	if (!*s) {
-		return 0;
-	}
-
-	for (; *s; ++s) {
-		if (!isdigit((unsigned char)*s)) {
-			return 0;
-		}
-	}
-
-	return 1;
-}
+/* --- Scanning processes ------------------------------------------------- */
 
 /*
  * Pick the part of a NUL-separated command line to highlight: the argument
  * whose basename is comm, or else argv[0]'s basename when a process has
- * renamed itself or supplied a different argv[0]. Linux may truncate comm to
- * 15 bytes.
+ * renamed itself or supplied a different argv[0]. The OS may truncate comm to
+ * name_max bytes.
  */
 static command_name_t find_command_name(const char *cmdline, size_t n,
-					const char *comm)
+					const char *comm, size_t name_max)
 {
 	command_name_t name = { 0 };
 	size_t comm_len = strlen(comm);
@@ -244,9 +101,10 @@ static command_name_t find_command_name(const char *cmdline, size_t n,
 			}
 		}
 
-		int matched = comm_len > 0 && end - base >= comm_len &&
-			      (end - base == comm_len || comm_len == 15) &&
-			      memcmp(cmdline + base, comm, comm_len) == 0;
+		int matched =
+			comm_len > 0 && end - base >= comm_len &&
+			(end - base == comm_len || comm_len == name_max) &&
+			memcmp(cmdline + base, comm, comm_len) == 0;
 		if (matched) {
 			return (command_name_t){ .start = base, .end = end };
 		}
@@ -262,23 +120,16 @@ static command_name_t find_command_name(const char *cmdline, size_t n,
 /* Read a command line into buff with its arguments joined by spaces, leaving
  * its length in buff->len. Returns whether it could be read. */
 static int read_cmdline(pid_t pid, buff_t *buff, const char *comm,
-			command_name_t *name)
+			size_t name_max, command_name_t *name)
 {
-	char path[64];
-	snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
-
-	if (!buff_read_file(buff, path)) {
+	if (!proc_read_cmdline(pid, buff)) {
 		return 0;
 	}
 
 	char *cmdline = buff->data;
-	if (buff->len > 0 && cmdline[buff->len - 1] == '\0') {
-		buff->len--;
-	}
-
 	if (name) {
 		/* NULs still separate the arguments here, so spaces in paths are safe. */
-		*name = find_command_name(cmdline, buff->len, comm);
+		*name = find_command_name(cmdline, buff->len, comm, name_max);
 	}
 
 	for (size_t i = 0; i < buff->len; i++) {
@@ -287,15 +138,13 @@ static int read_cmdline(pid_t pid, buff_t *buff, const char *comm,
 		}
 	}
 
-	cmdline[buff->len] = '\0';
-
 	return 1;
 }
 
 /* Unreadable and empty command lines never match. */
 static int matches_filter(pid_t pid, const regex_t *filter, buff_t *buff)
 {
-	return read_cmdline(pid, buff, NULL, NULL) && *buff->data &&
+	return read_cmdline(pid, buff, NULL, 0, NULL) && *buff->data &&
 	       regexec(filter, buff->data, 0, NULL, 0) == 0;
 }
 
@@ -319,53 +168,40 @@ static void sort_procs(proc_t *procs, size_t n)
 	}
 }
 
-/* Scan /proc into a table sorted by PID, selecting the root or filter matches. */
+/* Scan the processes into a table sorted by PID, selecting the root or filter
+ * matches. */
 static int collect_procs(snapshot_t *out, pid_t root, const regex_t *filter,
 			 buff_t *buff)
 {
-	long ticks = sysconf(_SC_CLK_TCK);
-	long page_size = sysconf(_SC_PAGESIZE);
-	if (ticks <= 0 || page_size <= 0) {
-		errno = EIO;
-		return -1;
-	}
-	unsigned long long ns_per_tick =
-		1000000000ULL / (unsigned long long)ticks;
-
-	DIR *d = opendir("/proc");
-	if (!d) {
+	proc_scan_t *scan = proc_scan_open();
+	if (!scan) {
 		return -1;
 	}
 
 	buff_t table = { 0 };
 	size_t n = 0, matched = 0;
 	pid_t self = getpid();
-	struct dirent *e;
 
-	while ((e = readdir(d)) != NULL) {
-		if (!is_all_digits(e->d_name)) {
-			continue;
-		}
-
-		pid_t pid = (pid_t)atoi(e->d_name);
+	for (;;) {
 		buff_reserve(&table, (n + 1) * sizeof(proc_t));
 		proc_t *proc = (proc_t *)table.data + n;
 		*proc = (proc_t){ 0 };
-		if (!read_stat(pid, proc, buff, ns_per_tick,
-			       (unsigned long long)page_size)) {
-			continue; /* process gone, skip */
+		if (!proc_scan_next(scan, proc, buff)) {
+			break;
 		}
+
 		if (filter) {
 			/* ptree's own arguments contain the pattern. */
-			proc->selected = pid != self &&
-					 matches_filter(pid, filter, buff);
+			proc->selected =
+				proc->pid != self &&
+				matches_filter(proc->pid, filter, buff);
 		} else {
-			proc->selected = pid == root;
+			proc->selected = proc->pid == root;
 		}
 		matched += (size_t)proc->selected;
 		n++;
 	}
-	closedir(d);
+	proc_scan_close(scan);
 
 	sort_procs((proc_t *)table.data, n);
 	out->procs = (proc_t *)table.data;
@@ -449,12 +285,12 @@ static const char *usage_color(double value, double yellow, double red)
  * one decimal below 10, and whole numbers above. A value that would round to
  * 1024 takes the next unit, so sizes below 1024T fit in five columns.
  */
-static void format_size(char *text, size_t size, unsigned long long bytes)
+static void format_size(char *text, size_t size, uint64_t bytes)
 {
 	static const char units[] = "KMGT";
 
 	if (bytes < 1024) {
-		snprintf(text, size, "%llu", bytes);
+		snprintf(text, size, "%" PRIu64, bytes);
 		return;
 	}
 
@@ -512,12 +348,7 @@ static int print_forest(FILE *out, const cli_opts_t *inputs,
 	int color = inputs->color;
 	double uptime;
 
-	if (!buff_read_file(buff, "/proc/uptime")) {
-		return -1;
-	}
-
-	if (sscanf(buff->data, "%lf", &uptime) != 1) {
-		errno = EIO;
+	if (proc_uptime(&uptime, buff) != 0) {
 		return -1;
 	}
 
@@ -542,6 +373,7 @@ static int print_forest(FILE *out, const cli_opts_t *inputs,
 		const proc_t *proc = &procs[cur];
 		command_name_t name = { 0 };
 		int readable = read_cmdline(proc->pid, buff, proc->comm,
+					    inputs->name_max,
 					    color ? &name : NULL);
 		fprintf(out, "%s%*d%s ", color ? "\033[36m" : "",
 			inputs->pid_width, (int)proc->pid, reset);
@@ -551,7 +383,7 @@ static int print_forest(FILE *out, const cli_opts_t *inputs,
 		} else {
 			double cpu =
 				cpu_usage(proc, previous, uptime, interval);
-			unsigned long long bytes = proc->rss_bytes;
+			uint64_t bytes = proc->rss_bytes;
 			char rss[16];
 			format_size(rss, sizeof(rss), bytes);
 			fprintf(out, "%s%*.1f%s %s%*s%s ",
@@ -892,7 +724,8 @@ static void redraw(const char *frame, int color, locale_t display_locale)
 			frame++;
 		} else {
 			wchar_t wc;
-			size_t length = mbrtowc(&wc, frame, MB_CUR_MAX, &state);
+			/* macOS's MB_CUR_MAX ignores uselocale. */
+			size_t length = mbrtowc(&wc, frame, MB_LEN_MAX, &state);
 			size_t count = length;
 			const char *text = frame;
 			int width;
@@ -966,27 +799,20 @@ static int refresh(const cli_opts_t *inputs, int terminal, snapshot_t *previous,
 /* Read the system values that tree output uses for the whole run. */
 static int read_system(cli_opts_t *inputs, buff_t *buff)
 {
-	long ncores = sysconf(_SC_NPROCESSORS_ONLN);
+	proc_system_t sys;
 
-	if (ncores <= 0) {
-		errno = EIO;
+	if (proc_read_system(&sys, buff) != 0) {
 		return -1;
 	}
 
-	/* pid_max is the allocation wrap value; use the PID type's limit if hidden. */
-	int pid_max;
-	if (!buff_read_file(buff, "/proc/sys/kernel/pid_max") ||
-	    sscanf(buff->data, "%d", &pid_max) != 1 || pid_max <= 1) {
-		pid_max = INT32_MAX;
-	}
-
-	inputs->pid_width = snprintf(NULL, 0, "%d", pid_max - 1);
+	inputs->pid_width = snprintf(NULL, 0, "%d", sys.pid_max - 1);
 	if (inputs->pid_width < 3) {
 		inputs->pid_width = 3;
 	}
 
-	inputs->cpu_width = snprintf(NULL, 0, "%.1f", ncores * 100.0);
+	inputs->cpu_width = snprintf(NULL, 0, "%.1f", sys.ncores * 100.0);
 	inputs->mem_width = (int)strlen("1023K"); /* widest below 1024T */
+	inputs->name_max = sys.name_max;
 
 	return 0;
 }
@@ -1022,7 +848,7 @@ int main(int argc, char **argv)
 		display_locale = newlocale(LC_CTYPE_MASK, "", (locale_t)0);
 	}
 
-	/* scratch buffer for every /proc read, reused across frames */
+	/* scratch buffer for every backend read, reused across frames */
 	buff_t buff = { 0 };
 	snapshot_t previous = { 0 };
 	int result = 0;
@@ -1059,7 +885,7 @@ int main(int argc, char **argv)
 	}
 
 	free(previous.procs);
-	free(buff.data);
+	buff_free(&buff);
 
 	if (display_locale) {
 		freelocale(display_locale);

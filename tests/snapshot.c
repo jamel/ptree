@@ -1,5 +1,5 @@
 /*
- * ptree.c with /proc and sysconf served from a synthetic process table, so
+ * ptree.c with a fake backend that serves a synthetic process table, so
  * test_snapshot.py can check traversal, rendering, and CPU history exactly.
  * argv[1] names the case to run.
  */
@@ -9,37 +9,20 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
-#include <dirent.h>
-#include <fcntl.h>
 
 static pid_t fixture_getpid(void);
-static int fixture_scan;
 static int fixture_commands;
 static int fixture_oom;
-static int fixture_limit_reads;
+static int fixture_system_reads;
 static void *fixture_realloc(void *data, size_t size);
-static DIR *fixture_opendir(const char *path);
-static struct dirent *fixture_readdir(DIR *dir);
-static int fixture_closedir(DIR *dir);
-static int fixture_open(const char *path, int flags);
-static long fixture_sysconf(int name);
 
 #define getpid fixture_getpid
-#define opendir fixture_opendir
-#define readdir fixture_readdir
-#define closedir fixture_closedir
-#define open fixture_open
-#define sysconf fixture_sysconf
 #define realloc fixture_realloc
 #define main ptree_main
+#include "mem.c"
 #include "ptree.c"
 #undef main
 #undef realloc
-#undef open
-#undef sysconf
-#undef opendir
-#undef readdir
-#undef closedir
 #undef getpid
 
 static void *fixture_realloc(void *data, size_t size)
@@ -52,124 +35,102 @@ static pid_t fixture_getpid(void)
 	return 1000000; /* The harness is outside the synthetic process table. */
 }
 
-static DIR *fixture_opendir(const char *path)
+struct proc_scan {
+	size_t cursor;
+};
+
+proc_scan_t *proc_scan_open(void)
 {
-	return fixture_scan ? (DIR *)&fixture_scan : opendir(path);
+	static proc_scan_t scan;
+	scan.cursor = 0;
+
+	return &scan;
 }
 
-static struct dirent *fixture_readdir(DIR *dir)
+int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 {
-	static size_t cursor;
-	static const char *pids[] = { "60", "20", "40", "10", "50", "30" };
-	static struct dirent entry;
-	if (!fixture_scan) {
-		return readdir(dir);
+	static const pid_t pids[] = { 60, 20, 40, 10, 50, 30 };
+	(void)buff;
+	if (scan->cursor == sizeof(pids) / sizeof(*pids)) {
+		return 0;
 	}
 
-	if (cursor == 6) {
-		return NULL;
-	}
+	proc->pid = pids[scan->cursor++];
+	proc->start_ns = 900000000000ULL;
+	proc->utime_ns = (uint64_t)proc->pid * 100000000;
+	proc->rss_bytes = 409600;
+	strcpy(proc->comm, "process");
 
-	strcpy(entry.d_name, pids[cursor++]);
-
-	return &entry;
+	return 1;
 }
 
-static int fixture_closedir(DIR *dir)
+void proc_scan_close(proc_scan_t *scan)
 {
-	return fixture_scan ? 0 : closedir(dir);
+	(void)scan;
 }
 
-/* Serve fixture contents through a pipe so the production read and close apply. */
-static int fixture_file(const char *data, size_t length)
+static int fixture_command(buff_t *buff, const char *data, size_t length)
 {
-	int fds[2];
-	if (pipe(fds) != 0) {
-		return -1;
-	}
+	buff_reserve(buff, length + 1);
+	memcpy(buff->data, data, length);
+	buff->data[length] = '\0';
+	buff->len = length;
 
-	ssize_t written = write(fds[1], data, length);
-	close(fds[1]);
-	if (written == (ssize_t)length) {
-		return fds[0];
-	}
-
-	close(fds[0]);
-
-	return -1;
+	return 1;
 }
 
-static int fixture_open(const char *path, int flags)
+int proc_read_cmdline(pid_t pid, buff_t *buff)
 {
-	static const char uptime[] = "1000.00 0.00\n";
-	static const char limit[] = "4194304\n";
-	(void)flags;
-	if (strcmp(path, "/proc/uptime") == 0) {
-		return fixture_file(uptime, sizeof(uptime) - 1);
-	}
-
-	if (strcmp(path, "/proc/sys/kernel/pid_max") == 0) {
-		fixture_limit_reads++;
-		return fixture_file(limit, sizeof(limit) - 1);
-	}
-
-	if (fixture_commands && strstr(path, "/cmdline")) {
-		static char long_command[5006];
-		static const char short_command[] = "short";
-		static const char empty[] = "";
-		static const char control[] = "line\nbreak";
-		static const char before[] = "before";
-		static const char after[] = "after";
-		static int changed;
-		int pid = atoi(path + 6);
+	static char long_command[5005];
+	static const char control[] = "line\nbreak";
+	static int changed;
+	if (fixture_commands) {
 		switch (pid) {
 		case 10:
 			memset(long_command, 'x', 5000);
-			memcpy(long_command + 5000, "\0tail", 6);
-			return fixture_file(long_command, sizeof(long_command));
+			memcpy(long_command + 5000, "\0tail", 5);
+			return fixture_command(buff, long_command,
+					       sizeof(long_command));
 		case 20:
-			return fixture_file(short_command,
-					    sizeof(short_command));
+			return fixture_command(buff, "short", 5);
 		case 30:
-			return fixture_file(empty, sizeof(empty));
+			return fixture_command(buff, "", 0);
 		case 50:
-			return fixture_file(control, sizeof(control));
+			return fixture_command(buff, control,
+					       sizeof(control) - 1);
 		case 60:
 			if (changed++) {
-				return fixture_file(after, sizeof(after));
+				return fixture_command(buff, "after", 5);
 			}
 
-			return fixture_file(before, sizeof(before));
+			return fixture_command(buff, "before", 6);
 		}
-	}
-
-	if (fixture_scan && strstr(path, "/stat")) {
-		char stat[256];
-		int pid = atoi(path + 6);
-		int length = snprintf(
-			stat, sizeof(stat),
-			"%d (process) S 0 0 0 0 0 0 0 0 0 0 %d 0 0 0 0 0 0 0 90000 0 100\n",
-			pid, pid * 10);
-		return fixture_file(stat, (size_t)length);
 	}
 
 	errno = ENOENT;
 
-	return -1;
+	return 0;
 }
 
-static long fixture_sysconf(int name)
+int proc_uptime(double *seconds, buff_t *buff)
 {
-	switch (name) {
-	case _SC_CLK_TCK:
-		return 100;
-	case _SC_NPROCESSORS_ONLN:
-		return 8;
-	case _SC_PAGESIZE:
-		return 4096;
-	default:
-		return sysconf(name);
-	}
+	(void)buff;
+	*seconds = 1000.0;
+
+	return 0;
+}
+
+int proc_read_system(proc_system_t *sys, buff_t *buff)
+{
+	(void)buff;
+	fixture_system_reads++;
+	*sys = (proc_system_t){
+		.ncores = 8,
+		.pid_max = 4194304,
+		.name_max = 15,
+	};
+
+	return 0;
 }
 
 static int run(int argc, char **argv, buff_t *buff)
@@ -200,7 +161,7 @@ static int run(int argc, char **argv, buff_t *buff)
 		return restored ? 0 : 1;
 	}
 	if (strcmp(argv[1], "sizes") == 0) {
-		static const unsigned long long sizes[] = {
+		static const uint64_t sizes[] = {
 			0,
 			1023,
 			1024,
@@ -253,7 +214,6 @@ static int run(int argc, char **argv, buff_t *buff)
 	}
 
 	if (strcmp(argv[1], "oom") == 0) {
-		fixture_scan = 1;
 		fixture_oom = 1;
 		cli_opts_t inputs = tree;
 		inputs.root = 10;
@@ -296,14 +256,13 @@ static int run(int argc, char **argv, buff_t *buff)
 			return 1;
 		}
 
-		printf("pid_max reads: %d\n", fixture_limit_reads);
+		printf("system reads: %d\n", fixture_system_reads);
 		return 0;
 	}
 
 	if (strncmp(argv[1], "commands", 8) == 0) {
 		fixture_commands = 1;
 		if (strcmp(argv[1], "commands-filter") == 0) {
-			fixture_scan = 1;
 			cli_opts_t inputs = tree;
 			inputs.use_filter = 1;
 			if (regcomp(&inputs.filter, "^short$",
@@ -381,7 +340,6 @@ static int run(int argc, char **argv, buff_t *buff)
 			.sampled_at = { .tv_sec = 9 },
 		};
 		if (strcmp(argv[1], "cpu-after-empty-frame") == 0) {
-			fixture_scan = 1;
 			snapshot_t empty = { 0 };
 			cli_opts_t inputs = tree;
 			inputs.root = 999;
@@ -437,7 +395,7 @@ int main(int argc, char **argv)
 {
 	buff_t buff = { 0 };
 	int result = run(argc, argv, &buff);
-	free(buff.data);
+	buff_free(&buff);
 
 	return result;
 }

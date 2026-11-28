@@ -1,28 +1,27 @@
 #define _POSIX_C_SOURCE 200809L
 #define _XOPEN_SOURCE 700
 
-#include <fcntl.h>
-
-static int benchmark_open(const char *path, int flags);
-
-#define open benchmark_open
+#define proc_read_cmdline benchmark_read_cmdline
 #define main ptree_main
 #include "../ptree.c"
 #undef main
-#undef open
+#undef proc_read_cmdline
 
 #define SYNTHETIC_PID 100000000
 
-/* Synthetic processes have no /proc entries. Fail their opens without a
+int proc_read_cmdline(pid_t pid, buff_t *buff);
+
+/* Synthetic processes don't exist. Fail their command reads without a
  * syscall, so list, tree, and watch time traversal and rendering instead of
- * ENOENT lookups. */
-static int benchmark_open(const char *path, int flags)
+ * failed lookups. */
+int benchmark_read_cmdline(pid_t pid, buff_t *buff)
 {
-	if (atoi(path + strlen("/proc/")) >= SYNTHETIC_PID) {
+	if (pid >= SYNTHETIC_PID) {
 		errno = ENOENT;
-		return -1;
+		return 0;
 	}
-	return open(path, flags);
+
+	return proc_read_cmdline(pid, buff);
 }
 
 static double milliseconds(struct timespec start, struct timespec end)
@@ -100,6 +99,7 @@ int main(int argc, char **argv)
 		for (size_t i = 0; i < n && result == 0; i++) {
 			command_name_t name;
 			result = read_cmdline(self.pid, &buff, self.comm,
+					      inputs.name_max,
 					      strcmp(mode, "commands-color") ==
 							      0 ?
 						      &name :
@@ -137,7 +137,7 @@ int main(int argc, char **argv)
 	fprintf(stderr, "%.6f\n", milliseconds(start, end));
 
 	fclose(sink);
-	free(buff.data);
+	buff_free(&buff);
 	free(procs);
 	free(old);
 

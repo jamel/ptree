@@ -3,9 +3,18 @@ CLANG_FORMAT ?= clang-format
 CFLAGS ?= -std=c99 -Wall -Wextra -Wpedantic -O2
 LDFLAGS ?=
 LDLIBS ?=
+OS ?= $(shell uname -s)
+
+ifeq ($(OS),Linux)
+BACKEND := proc_linux.c
+else ifeq ($(OS),Darwin)
+BACKEND := proc_macos.c
+else
+$(error ptree supports Linux and macOS (Darwin), not "$(OS)")
+endif
 
 TARGET := ptree
-SRC := ptree.c
+SRC := ptree.c mem.c $(BACKEND)
 OBJ := $(SRC:.c=.o)
 TEST_PROGRAMS := tests/snapshot tests/render tests/sleep
 GIT_COMMIT := $(shell git --git-dir=.git rev-parse --short HEAD 2>/dev/null || printf unknown)
@@ -20,7 +29,7 @@ test: $(TARGET) $(TEST_PROGRAMS)
 	python3 tests/run.py discover -s tests -v
 
 bench:
-	CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" LDLIBS="$(LDLIBS)" python3 bench/run.py
+	BACKEND="$(BACKEND)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" LDLIBS="$(LDLIBS)" python3 bench/run.py
 
 fmt:
 	$(CLANG_FORMAT) --style=file -i $(wildcard *.c *.h bench/*.c bench/*.h tests/*.c tests/*.h)
@@ -32,7 +41,7 @@ $(OBJ): override CFLAGS += \
 	-DPTREE_GIT_COMMIT='"$(GIT_COMMIT)"' \
 	-DPTREE_BUILD_DATE='"$(BUILD_DATE)"'
 
-$(OBJ): %.o: %.c $(COMMIT_STAMP) Makefile
+$(OBJ): %.o: %.c mem.h proc.h $(COMMIT_STAMP) Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # Refresh the stamp when HEAD changes, even if the source files did not change.
@@ -43,8 +52,11 @@ endif
 $(COMMIT_STAMP):
 	@printf '%s\n' '$(GIT_COMMIT)' > $@
 
-tests/snapshot tests/render: %: %.c ptree.c
+tests/snapshot: tests/snapshot.c ptree.c mem.c mem.h proc.h
 	$(CC) $(CFLAGS) -I. -o $@ $<
+
+tests/render: tests/render.c ptree.c mem.c mem.h proc.h $(BACKEND)
+	$(CC) $(CFLAGS) -I. -o $@ $< mem.c $(BACKEND)
 
 tests/sleep: tests/sleeper.c
 	$(CC) $(CFLAGS) -o $@ $<

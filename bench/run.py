@@ -32,13 +32,16 @@ def main():
     root = Path(__file__).resolve().parent.parent
     compiler = shlex.split(os.environ.get("CC", "cc"))
     flags = shlex.split(os.environ.get("CFLAGS", "-std=c99 -Wall -Wextra -Wpedantic -O2"))
+    backend = os.environ.get("BACKEND", {"Linux": "proc_linux.c",
+                                         "Darwin": "proc_macos.c"}[platform.system()])
     print(f"# {platform.platform()}; build: {shlex.join(compiler + flags)}; "
           f"samples={args.samples}; LC_ALL=C.UTF-8", file=sys.stderr)
     writer = csv.writer(sys.stdout)
     writer.writerow(["mode", "size", "median_ms", "min_ms", "max_ms"])
     with tempfile.TemporaryDirectory(prefix="ptree-benchmark-") as directory:
         binary = Path(directory) / "benchmark"
-        subprocess.run([*compiler, *flags, str(root / "bench/benchmark.c"),
+        subprocess.run([*compiler, *flags, str(root / "bench/benchmark.c"), str(root / "mem.c"),
+                        str(root / backend),
                         *shlex.split(os.environ.get("LDFLAGS", "")), "-o", str(binary),
                         *shlex.split(os.environ.get("LDLIBS", ""))], check=True)
         for n in args.sizes:
