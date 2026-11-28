@@ -7,6 +7,7 @@ import signal
 import struct
 import subprocess
 import sys
+import sysconfig
 import termios
 import time
 import unittest
@@ -17,6 +18,21 @@ from pathlib import Path
 CLEAR = b"\x1b[H\x1b[J"
 TESTS = Path(__file__).resolve().parent
 SLEEP = str(TESTS / "sleep")
+
+
+def python_binary():
+    # Framework builds on macOS re-exec Python.app, which changes a child's
+    # argv[0]; its binary keeps argv as given.
+    framework = sysconfig.get_config_var("PYTHONFRAMEWORK")
+    if sys.platform == "darwin" and framework:
+        app = os.path.join(sys.base_prefix, "Resources", "Python.app", "Contents",
+                           "MacOS", framework)
+        if os.path.exists(app):
+            return app
+    return sys.executable
+
+
+PYTHON = python_binary()
 
 
 class Watch:
@@ -115,7 +131,7 @@ class WatchTests(unittest.TestCase):
     def test_terminal_refreshes_children_and_clears_shorter_frames(self):
         """Update child PIDs and clear stale terminal rows"""
         root = self.process([
-            sys.executable, "-u", "-c",
+            PYTHON, "-u", "-c",
             "import subprocess, sys\n"
             "sys.stdin.readline()\n"
             "child = subprocess.Popen(['sleep', '60'])\n"

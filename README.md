@@ -1,7 +1,7 @@
 # ptree
 
 Shows a process and everything it started as a tree, with PID, CPU, memory,
-and the full command line. Linux only.
+and the full command line. Linux and macOS.
 
 ![ptree showing compiler processes during a Linux kernel build](docs/ptree.png)
 
@@ -19,7 +19,8 @@ That's what ptree is.
 
 ## Install
 
-You need Linux, a C compiler, and Make.
+You need Linux or macOS, a C compiler, and Make. On macOS,
+`xcode-select --install` provides both.
 
 ```sh
 make
@@ -35,6 +36,10 @@ ptree --watch=1 -p 1234    # refresh every second
 ptree -l -p 1234           # one PID per line
 ptree -c -p 1234           # comma-separated PIDs
 ```
+
+On macOS, processes owned by other users, system services included, show `-`
+for CPU and RSS and their name in brackets instead of the command line, and
+`-f` can't match them. Run ptree with sudo to see everything.
 
 When you do need more columns, hand the PIDs to `ps`:
 

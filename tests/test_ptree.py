@@ -7,6 +7,8 @@ import sys
 import unittest
 import uuid
 
+from test_watch import PYTHON
+
 
 def read_fixture_pids(proc):
     if not select.select([proc.stdout], [], [], 3)[0]:
@@ -25,11 +27,11 @@ def stop_fixture(proc):
 def fixture():
     role, token = sys.argv[2:4]
     if role == "root":
-        args = [sys.executable, __file__, "--fixture", "child",
+        args = [PYTHON, __file__, "--fixture", "child",
                 token + "-child", "ready"]
     else:
         # The grandchild has no matching token in its command line.
-        args = [sys.executable, "-c", "import sys; sys.stdin.read()"]
+        args = [PYTHON, "-c", "import sys; sys.stdin.read()"]
     child = subprocess.Popen(args, stdin=subprocess.PIPE,
                              stdout=subprocess.PIPE, text=True)
     try:
@@ -46,7 +48,7 @@ class PtreeTests(unittest.TestCase):
         self.token = "ptree-filter-" + uuid.uuid4().hex
 
     def start_tree(self, name="first"):
-        args = [sys.executable, __file__, "--fixture", "root",
+        args = [PYTHON, __file__, "--fixture", "root",
                 f"{self.token}-{name}", "0" * 5000, self.token + "-tail"]
         proc = subprocess.Popen(args, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE, text=True)

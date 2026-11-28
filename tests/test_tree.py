@@ -10,7 +10,7 @@ import time
 import unittest
 import uuid
 
-from test_watch import SLEEP, TESTS, Watch
+from test_watch import PYTHON, SLEEP, TESTS, Watch
 
 SIZE = r"\d+(?:\.\d)?[KMGT]?"
 
@@ -67,8 +67,12 @@ def fixture():
 class TreeTests(unittest.TestCase):
     def setUp(self):
         self.env = {**os.environ, "TERM": "xterm", "NO_COLOR": ""}
-        with open("/proc/sys/kernel/pid_max") as file:
-            self.pid_width = max(3, len(str(int(file.read()) - 1)))
+        if sys.platform == "darwin":
+            pid_max = 100000
+        else:
+            with open("/proc/sys/kernel/pid_max") as file:
+                pid_max = int(file.read())
+        self.pid_width = max(3, len(str(pid_max - 1)))
         self.max_cpu = os.sysconf("SC_NPROCESSORS_ONLN") * 100
         self.cpu_width = len(f"{self.max_cpu:.1f}")
         self.header = (f"{'PID':>{self.pid_width}} {'%CPU':>{self.cpu_width}} "
@@ -81,7 +85,7 @@ class TreeTests(unittest.TestCase):
 
     def start_tree(self, token=None):
         token = token or "ptree-tree-" + uuid.uuid4().hex
-        args = [sys.executable, __file__, "--fixture", token]
+        args = [PYTHON, __file__, "--fixture", token]
         proc = subprocess.Popen(args, stdout=subprocess.PIPE, text=True,
                                 start_new_session=True)
 
@@ -157,6 +161,20 @@ class TreeTests(unittest.TestCase):
                 self.assertTrue(output.endswith(styled + "\r\n"), repr(output))
                 self.assertEqual(self.rows(output)[0][3], executable + " 60")
 
+    def test_terminal_command_highlights_truncated_name(self):
+        """Highlight a command name longer than the OS keeps"""
+        # Only the truncated name can pick the last argument over argv[0].
+        binary = TESTS / "a-very-long-sleeper-name"
+        proc = subprocess.Popen(["runner", "60", str(binary)], executable=binary)
+        self.addCleanup(proc.wait, timeout=2)
+        self.addCleanup(proc.terminate)
+        output = self.run_terminal("-p", str(proc.pid), lines=2)
+        self.assertTrue(output.endswith(
+            f"\x1b[90mrunner 60 {binary.parent}/\x1b[97m{binary.name}\x1b[0m\r\n"),
+            repr(output))
+
+    @unittest.skipUnless(sys.platform.startswith("linux"),
+                         "macOS names a #! script after its interpreter")
     def test_terminal_command_highlights_script_matching_comm(self):
         """Highlight the script name when it matches the process name"""
         for name in ("worker script", "long-worker-script-name"):
@@ -238,7 +256,7 @@ class TreeTests(unittest.TestCase):
 
     def test_cpu_and_resident_memory_are_similar_to_ps(self):
         """Report CPU usage and resident memory close to ps"""
-        proc = subprocess.Popen([sys.executable, "-c",
+        proc = subprocess.Popen([PYTHON, "-c",
                                  "import time; data = bytearray(16000000); "
                                  "exec('while True: pass')"])
         self.addCleanup(proc.wait, timeout=2)
@@ -252,10 +270,12 @@ class TreeTests(unittest.TestCase):
         rss = int(expected[1]) * 1024
         self.assertAlmostEqual(row[2], rss, delta=rss * 0.06)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"),
+                         "renames through /proc/self/comm")
     def test_empty_command_line_uses_name_with_parentheses(self):
         """Show process names with parentheses for empty command lines"""
         proc = subprocess.Popen([
-            sys.executable, "-u", "-c",
+            PYTHON, "-u", "-c",
             "import os, sys\n"
             "child = os.fork()\n"
             "if child == 0:\n"
@@ -305,7 +325,7 @@ class TreeTests(unittest.TestCase):
     def test_watch_cpu_tracks_each_interval_when_process_stops_and_resumes(self):
         """Refresh CPU usage as a process stops and resumes"""
         proc = subprocess.Popen([
-            sys.executable, "-u", "-c",
+            PYTHON, "-u", "-c",
             "import time\n"
             "end = time.process_time() + 0.2\n"
             "while time.process_time() < end: pass\n"

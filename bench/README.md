@@ -9,8 +9,9 @@ python3 bench/run.py --sizes 1000 10000 --samples 11 > after.csv
 
 The runner honors `CC`, `CFLAGS`, `LDFLAGS`, and `LDLIBS`, builds in a temporary
 directory, warms each case once, and reports median/min/max milliseconds. Use
-the same compiler, flags, machine, and sizes for comparisons. Timing is not a
-pass/fail test; host load affects it.
+the same compiler, flags, machine, and sizes for comparisons. Numbers from Linux
+and macOS aren't comparable; the backends differ. Timing is not a pass/fail
+test; host load affects it.
 
 - `list`, `tree`, `watch`: select and render a balanced synthetic tree to
   `/dev/null`, including topology preparation. Watch also matches a previous

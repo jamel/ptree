@@ -5,21 +5,29 @@ LDFLAGS ?=
 LDLIBS ?=
 OS ?= $(shell uname -s)
 
+GIT_COMMIT := $(shell git --git-dir=.git rev-parse --short HEAD 2>/dev/null || printf unknown)
+BUILD_DATE := $(shell date +%F)
+COMMIT_STAMP := .ptree-commit
+
 ifeq ($(OS),Linux)
-BACKEND := proc_linux.c
+  BACKEND := proc_linux.c
 else ifeq ($(OS),Darwin)
-BACKEND := proc_macos.c
+  BACKEND := proc_macos.c
 else
-$(error ptree supports Linux and macOS (Darwin), not "$(OS)")
+  $(error ptree supports Linux and macOS (Darwin), not "$(OS)")
 endif
 
 TARGET := ptree
 SRC := ptree.c mem.c $(BACKEND)
 OBJ := $(SRC:.c=.o)
-TEST_PROGRAMS := tests/snapshot tests/render tests/sleep
-GIT_COMMIT := $(shell git --git-dir=.git rev-parse --short HEAD 2>/dev/null || printf unknown)
-BUILD_DATE = $(shell date +%F)
-COMMIT_STAMP := .ptree-commit
+TEST_PROGRAMS := \
+	tests/snapshot \
+	tests/render \
+	tests/sleep \
+	tests/a-very-long-sleeper-name
+ifeq ($(OS),Darwin)
+  TEST_PROGRAMS += tests/macos
+endif
 
 .PHONY: all test bench fmt clean FORCE
 
@@ -58,7 +66,10 @@ tests/snapshot: tests/snapshot.c ptree.c mem.c mem.h proc.h
 tests/render: tests/render.c ptree.c mem.c mem.h proc.h $(BACKEND)
 	$(CC) $(CFLAGS) -I. -o $@ $< mem.c $(BACKEND)
 
-tests/sleep: tests/sleeper.c
+tests/macos: tests/macos.c proc_macos.c ptree.c mem.c mem.h proc.h
+	$(CC) $(CFLAGS) -I. -o $@ $< mem.c
+
+tests/sleep tests/a-very-long-sleeper-name: tests/sleeper.c
 	$(CC) $(CFLAGS) -o $@ $<
 
 clean:
