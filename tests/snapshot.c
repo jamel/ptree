@@ -126,6 +126,7 @@ int proc_read_system(proc_system_t *sys, buff_t *buff)
 	fixture_system_reads++;
 	*sys = (proc_system_t){
 		.ncores = 8,
+		.pid_min = 1,
 		.pid_max = 4194304,
 		.name_max = 15,
 	};

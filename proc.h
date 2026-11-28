@@ -27,6 +27,7 @@ typedef struct {
 
 typedef struct {
 	long ncores;
+	int pid_min; /* lowest PID a process can have */
 	int pid_max; /* highest PID + 1, for the PID column width */
 	size_t name_max; /* the name length the OS truncates to */
 } proc_system_t;

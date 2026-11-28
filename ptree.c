@@ -61,13 +61,16 @@ typedef enum {
 
 typedef struct {
 	pid_t root;
+	const char *root_arg; /* -p as given, for errors */
 	format_t format;
 	int color;
 	int use_filter;
 	regex_t filter;
 	int watch;
 	struct timespec interval;
-	/* System values for tree output, read once per run by read_system. */
+	/* System values, read once per run by read_system. pid_min checks -p;
+	 * the rest is for tree output. */
+	int pid_min;
 	int pid_width, cpu_width, mem_width;
 	size_t name_max;
 } cli_opts_t;
@@ -637,11 +640,13 @@ static parse_result_t parse_opts(int argc, char **argv, cli_opts_t *inputs)
 	} else {
 		char *end;
 		long v = strtol(pid_arg, &end, 10);
-		if (*end != '\0' || v <= 0 || v > INT32_MAX) {
+		/* main checks the low end once read_system knows it. */
+		if (end == pid_arg || *end != '\0' || v < 0 || v > INT32_MAX) {
 			fprintf(stderr, "invalid pid: %s\n", pid_arg);
 			return PARSE_ERROR;
 		}
 		inputs->root = (pid_t)v;
+		inputs->root_arg = pid_arg;
 	}
 
 	return PARSE_OK;
@@ -805,6 +810,7 @@ static int read_system(cli_opts_t *inputs, buff_t *buff)
 		return -1;
 	}
 
+	inputs->pid_min = sys.pid_min;
 	inputs->pid_width = snprintf(NULL, 0, "%d", sys.pid_max - 1);
 	if (inputs->pid_width < 3) {
 		inputs->pid_width = 3;
@@ -853,9 +859,12 @@ int main(int argc, char **argv)
 	snapshot_t previous = { 0 };
 	int result = 0;
 
-	if (inputs.format == FORMAT_TREE && read_system(&inputs, &buff) != 0) {
+	if (read_system(&inputs, &buff) != 0) {
 		perror("read_system");
 		result = 1;
+	} else if (!inputs.use_filter && inputs.root < inputs.pid_min) {
+		fprintf(stderr, "invalid pid: %s\n", inputs.root_arg);
+		result = 2;
 	}
 
 	while (result == 0) {

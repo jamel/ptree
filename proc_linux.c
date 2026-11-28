@@ -221,6 +221,7 @@ int proc_read_system(proc_system_t *sys, buff_t *buff)
 
 	*sys = (proc_system_t){
 		.ncores = ncores,
+		.pid_min = 1,
 		.pid_max = pid_max,
 		.name_max = 15,
 	};

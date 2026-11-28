@@ -50,6 +50,14 @@ class MacosTests(unittest.TestCase):
         result = self.run_ptree("-l", "-f", "^/sbin/launchd$")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1, "", ""))
 
+    def test_pid_zero_is_the_kernel_task(self):
+        """Select PID 0, the kernel task, with launchd under it"""
+        result = self.run_ptree("-p", "0")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = result.stdout.splitlines()
+        self.assertRegex(rows[1], r"^\s*0 .*kernel_task")
+        self.assertRegex(rows[2], r"^\s*1 .*\\_ .*launchd")
+
     def test_zombie_shows_name_and_dashes(self):
         """Keep a zombie in the tree with its name and dashes"""
         proc = subprocess.Popen([

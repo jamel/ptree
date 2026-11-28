@@ -289,6 +289,7 @@ int proc_read_system(proc_system_t *sys, buff_t *buff)
 	/* XNU's PID_MAX is 99999, and no sysctl exposes it. */
 	*sys = (proc_system_t){
 		.ncores = ncores,
+		.pid_min = 0, /* kernel_task */
 		.pid_max = 100000,
 		.name_max = MAXCOMLEN,
 	};

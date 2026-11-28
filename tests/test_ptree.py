@@ -186,7 +186,10 @@ class PtreeTests(unittest.TestCase):
 
     def test_invalid_pids(self):
         """Reject invalid PIDs"""
-        for pid in ("", "0", "-1", "abc", "2147483648"):
+        pids = ["", "-1", "abc", "2147483648"]
+        if sys.platform != "darwin":
+            pids.append("0")
+        for pid in pids:
             with self.subTest(pid=pid):
                 self.run_ptree("-p", pid, status=2)
 
