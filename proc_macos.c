@@ -6,7 +6,6 @@
 
 #include <errno.h>
 #include <libproc.h>
-#include <mach/mach_time.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -25,7 +24,7 @@ struct proc_scan {
 	size_t n;
 	size_t next;
 	uint64_t boot_ns;
-	mach_timebase_info_data_t timebase;
+	uint64_t tick_hz; /* CPU times count Mach ticks at this rate */
 };
 
 static uint64_t timeval_ns(struct timeval tv)
@@ -46,6 +45,36 @@ static int boot_time_ns(uint64_t *ns)
 	*ns = timeval_ns(boot);
 
 	return 0;
+}
+
+/*
+ * Read the Mach tick rate. mach_timebase_info reports 1/1 to an x86_64 build
+ * under Rosetta while libproc still counts native ticks, so ask the kernel.
+ * Returns 0, or -1 with errno set.
+ */
+static int tick_hz(uint64_t *hz)
+{
+	int mib[] = { CTL_HW, HW_TB_FREQ };
+	int value;
+	size_t len = sizeof(value);
+	if (sysctl(mib, 2, &value, &len, NULL, 0) != 0) {
+		return -1;
+	}
+
+	if (value <= 0) {
+		errno = EIO;
+		return -1;
+	}
+
+	*hz = (uint64_t)value;
+
+	return 0;
+}
+
+/* Split the conversion so that ticks * 1e9 can't overflow. */
+static uint64_t ticks_ns(uint64_t ticks, uint64_t hz)
+{
+	return ticks / hz * 1000000000 + ticks % hz * 1000000000 / hz;
 }
 
 /*
@@ -130,9 +159,8 @@ proc_scan_t *proc_scan_open(void)
 		return NULL;
 	}
 
-	mach_timebase_info_data_t timebase;
-	if (mach_timebase_info(&timebase) != KERN_SUCCESS) {
-		errno = EIO;
+	uint64_t hz;
+	if (tick_hz(&hz) != 0) {
 		return NULL;
 	}
 
@@ -147,7 +175,7 @@ proc_scan_t *proc_scan_open(void)
 		.procs = procs,
 		.n = n,
 		.boot_ns = boot_ns,
-		.timebase = timebase,
+		.tick_hz = hz,
 	};
 
 	return scan;
@@ -178,10 +206,10 @@ int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 		int count = proc_pidinfo(proc->pid, PROC_PIDTASKINFO, 0, &ti,
 					 sizeof(ti));
 		if (count == (int)sizeof(ti)) {
-			uint64_t numer = scan->timebase.numer;
-			uint64_t denom = scan->timebase.denom;
-			proc->utime_ns = ti.pti_total_user * numer / denom;
-			proc->stime_ns = ti.pti_total_system * numer / denom;
+			proc->utime_ns =
+				ticks_ns(ti.pti_total_user, scan->tick_hz);
+			proc->stime_ns =
+				ticks_ns(ti.pti_total_system, scan->tick_hz);
 			proc->rss_bytes = ti.pti_resident_size;
 		} else if (count <= 0 && errno == ESRCH) {
 			continue;
