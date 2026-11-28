@@ -41,8 +41,8 @@ int proc_scan_open(proc_scan_t **out);
 /*
  * Fill *proc with the next process: returns 0 when filled, ENOENT at the end,
  * or another errno. The caller zeroes *proc before each call. The backend
- * fills pid, ppid, comm, the usage fields, and usage_hidden, and skips
- * processes that vanish.
+ * fills pid, ppid, comm, the usage fields, and usage_hidden. It skips
+ * processes that vanish, and ones whose pid, ppid, and comm it may not read.
  */
 int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff);
 
