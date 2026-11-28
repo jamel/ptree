@@ -148,8 +148,12 @@ static int read_cmdline(pid_t pid, buff_t *buff, const char *comm,
 /* Unreadable and empty command lines never match. */
 static int matches_filter(pid_t pid, const regex_t *filter, buff_t *buff)
 {
-	return read_cmdline(pid, buff, NULL, 0, NULL) == 0 && *buff->data &&
-	       regexec(filter, buff->data, 0, NULL, 0) == 0;
+	int rv = read_cmdline(pid, buff, NULL, 0, NULL);
+	if (rv != 0 || !*buff->data) {
+		return 0;
+	}
+
+	return regexec(filter, buff->data, 0, NULL, 0) == 0;
 }
 
 static int compare_pid(const void *a, const void *b)
@@ -385,9 +389,9 @@ static int print_forest(FILE *out, const cli_opts_t *inputs,
 	for (size_t cur = nroots ? roots[0] : SIZE_MAX; cur != SIZE_MAX;) {
 		const proc_t *proc = &procs[cur];
 		command_name_t name = { 0 };
-		int readable = read_cmdline(proc->pid, buff, proc->comm,
-					    inputs->name_max,
-					    color ? &name : NULL) == 0;
+		rv = read_cmdline(proc->pid, buff, proc->comm, inputs->name_max,
+				  color ? &name : NULL);
+		int readable = (rv == 0);
 		fprintf(out, "%s%*d%s ", color ? "\033[36m" : "",
 			inputs->pid_width, (int)proc->pid, reset);
 		if (proc->usage_hidden) {

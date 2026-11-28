@@ -58,4 +58,5 @@ int proc_read_cmdline(pid_t pid, buff_t *buff);
 /* Seconds since boot, on the same clock as proc_t.start_ns. */
 int proc_uptime(double *seconds, buff_t *buff);
 
+/* Read the core count, the PID range, and the name length limit into *sys. */
 int proc_read_system(proc_system_t *sys, buff_t *buff);

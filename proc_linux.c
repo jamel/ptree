@@ -159,8 +159,9 @@ int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 		}
 
 		pid_t pid = (pid_t)atoi(e->d_name);
-		if (read_stat(pid, scan->ns_per_tick, scan->page_size, proc,
-			      buff) == 0) {
+		int rv = read_stat(pid, scan->ns_per_tick, scan->page_size,
+				   proc, buff);
+		if (rv == 0) {
 			return 0;
 		}
 	}
@@ -203,6 +204,21 @@ int proc_uptime(double *seconds, buff_t *buff)
 	return 0;
 }
 
+/* pid_max is the value where PID allocation wraps. */
+static int read_pid_max(int *pid_max, buff_t *buff)
+{
+	int rv = buff_read_file("/proc/sys/kernel/pid_max", buff);
+	if (rv != 0) {
+		return rv;
+	}
+
+	if (sscanf(buff->data, "%d", pid_max) != 1 || *pid_max <= 1) {
+		return EIO;
+	}
+
+	return 0;
+}
+
 int proc_read_system(proc_system_t *sys, buff_t *buff)
 {
 	long ncores = sysconf(_SC_NPROCESSORS_ONLN);
@@ -211,11 +227,10 @@ int proc_read_system(proc_system_t *sys, buff_t *buff)
 		return EIO;
 	}
 
-	/* pid_max is the allocation wrap value; use the PID type's limit if hidden. */
 	int pid_max;
-	if (buff_read_file("/proc/sys/kernel/pid_max", buff) != 0 ||
-	    sscanf(buff->data, "%d", &pid_max) != 1 || pid_max <= 1) {
-		pid_max = INT32_MAX;
+	int rv = read_pid_max(&pid_max, buff);
+	if (rv != 0) {
+		pid_max = INT32_MAX; /* hidden: use the PID type's limit */
 	}
 
 	*sys = (proc_system_t){
