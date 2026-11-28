@@ -23,6 +23,7 @@ OBJ := $(SRC:.c=.o)
 TEST_PROGRAMS := \
 	tests/snapshot \
 	tests/render \
+	tests/command_name \
 	tests/sleep \
 	tests/a-very-long-sleeper-name
 ifeq ($(OS),Darwin)
@@ -67,6 +68,9 @@ tests/snapshot: tests/snapshot.c ptree.c mem.c mem.h proc.h
 	$(CC) $(CFLAGS) -I. -o $@ $<
 
 tests/render: tests/render.c ptree.c mem.c mem.h proc.h $(BACKEND)
+	$(CC) $(CFLAGS) -I. -o $@ $< mem.c $(BACKEND)
+
+tests/command_name: tests/command_name.c ptree.c mem.c mem.h proc.h $(BACKEND)
 	$(CC) $(CFLAGS) -I. -o $@ $< mem.c $(BACKEND)
 
 tests/macos: tests/macos.c proc_macos.c ptree.c mem.c mem.h proc.h

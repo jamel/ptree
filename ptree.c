@@ -83,31 +83,42 @@ typedef enum {
 
 /* --- Scanning processes ------------------------------------------------- */
 
+/* memchr() from the end, since macOS lacks GNU memrchr(). */
+static const char *rmemchr(const char *s, char c, size_t n)
+{
+	while (n > 0) {
+		n--;
+		if (s[n] == c) {
+			return s + n;
+		}
+	}
+
+	return NULL;
+}
+
 /*
  * Pick the part of a NUL-separated command line to highlight: the argument
  * whose basename is comm, or else argv[0]'s basename when a process has
  * renamed itself or supplied a different argv[0]. The OS may truncate comm to
  * name_max bytes.
  */
-static command_name_t find_command_name(const char *cmdline, size_t n,
-					const char *comm, size_t name_max)
+static command_name_t find_command_name(const buff_t *cmdline, const char *comm,
+					size_t name_max)
 {
 	command_name_t name = { 0 };
-	size_t comm_len = strlen(comm);
+	const char *data = cmdline->data;
+	const size_t n = cmdline->len;
+	const size_t comm_len = strlen(comm);
 
 	for (size_t arg = 0; arg < n;) {
-		size_t end = arg + strnlen(cmdline + arg, n - arg);
-		size_t base = arg;
-		for (size_t i = arg; i < end; i++) {
-			if (cmdline[i] == '/') {
-				base = i + 1;
-			}
-		}
+		size_t end = arg + strnlen(data + arg, n - arg);
+		const char *slash = rmemchr(data + arg, '/', end - arg);
+		size_t base = slash ? (size_t)(slash - data) + 1 : arg;
 
 		int matched =
 			comm_len > 0 && end - base >= comm_len &&
 			(end - base == comm_len || comm_len == name_max) &&
-			memcmp(cmdline + base, comm, comm_len) == 0;
+			memcmp(data + base, comm, comm_len) == 0;
 		if (matched) {
 			return (command_name_t){ .start = base, .end = end };
 		}
@@ -130,15 +141,14 @@ static int read_cmdline(pid_t pid, buff_t *buff, const char *comm,
 		return rv;
 	}
 
-	char *cmdline = buff->data;
 	if (name) {
 		/* NULs still separate the arguments here, so spaces in paths are safe. */
-		*name = find_command_name(cmdline, buff->len, comm, name_max);
+		*name = find_command_name(buff, comm, name_max);
 	}
 
 	for (size_t i = 0; i < buff->len; i++) {
-		if (cmdline[i] == '\0') {
-			cmdline[i] = ' ';
+		if (buff->data[i] == '\0') {
+			buff->data[i] = ' ';
 		}
 	}
 

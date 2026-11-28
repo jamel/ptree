@@ -4,6 +4,7 @@ ptree
 __pycache__/
 tests/snapshot
 tests/render
+tests/command_name
 tests/sleep
 tests/a-very-long-sleeper-name
 tests/macos
