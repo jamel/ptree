@@ -17,8 +17,7 @@ int proc_read_cmdline(pid_t pid, buff_t *buff);
 int benchmark_read_cmdline(pid_t pid, buff_t *buff)
 {
 	if (pid >= SYNTHETIC_PID) {
-		errno = ENOENT;
-		return 0;
+		return ENOENT;
 	}
 
 	return proc_read_cmdline(pid, buff);
@@ -98,12 +97,10 @@ int main(int argc, char **argv)
 	if (commands) {
 		for (size_t i = 0; i < n && result == 0; i++) {
 			command_name_t name;
-			result = read_cmdline(self.pid, &buff, self.comm,
-					      inputs.name_max,
-					      strcmp(mode, "commands-color") ==
-							      0 ?
-						      &name :
-						      NULL) != 1;
+			result = read_cmdline(
+				self.pid, &buff, self.comm, inputs.name_max,
+				strcmp(mode, "commands-color") == 0 ? &name :
+								      NULL);
 		}
 	} else if (display) {
 		locale_t display_locale =

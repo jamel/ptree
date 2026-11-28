@@ -121,12 +121,13 @@ static command_name_t find_command_name(const char *cmdline, size_t n,
 }
 
 /* Read a command line into buff with its arguments joined by spaces, leaving
- * its length in buff->len. Returns whether it could be read. */
+ * its length in buff->len. */
 static int read_cmdline(pid_t pid, buff_t *buff, const char *comm,
 			size_t name_max, command_name_t *name)
 {
-	if (!proc_read_cmdline(pid, buff)) {
-		return 0;
+	int rv = proc_read_cmdline(pid, buff);
+	if (rv != 0) {
+		return rv;
 	}
 
 	char *cmdline = buff->data;
@@ -141,13 +142,13 @@ static int read_cmdline(pid_t pid, buff_t *buff, const char *comm,
 		}
 	}
 
-	return 1;
+	return 0;
 }
 
 /* Unreadable and empty command lines never match. */
 static int matches_filter(pid_t pid, const regex_t *filter, buff_t *buff)
 {
-	return read_cmdline(pid, buff, NULL, 0, NULL) && *buff->data &&
+	return read_cmdline(pid, buff, NULL, 0, NULL) == 0 && *buff->data &&
 	       regexec(filter, buff->data, 0, NULL, 0) == 0;
 }
 
@@ -176,9 +177,10 @@ static void sort_procs(proc_t *procs, size_t n)
 static int collect_procs(snapshot_t *out, pid_t root, const regex_t *filter,
 			 buff_t *buff)
 {
-	proc_scan_t *scan = proc_scan_open();
-	if (!scan) {
-		return -1;
+	proc_scan_t *scan;
+	int rv = proc_scan_open(&scan);
+	if (rv != 0) {
+		return rv;
 	}
 
 	buff_t table = { 0 };
@@ -189,8 +191,15 @@ static int collect_procs(snapshot_t *out, pid_t root, const regex_t *filter,
 		buff_reserve(&table, (n + 1) * sizeof(proc_t));
 		proc_t *proc = (proc_t *)table.data + n;
 		*proc = (proc_t){ 0 };
-		if (!proc_scan_next(scan, proc, buff)) {
+		rv = proc_scan_next(scan, proc, buff);
+		if (rv == ENOENT) {
 			break;
+		}
+
+		if (rv != 0) {
+			proc_scan_close(scan);
+			buff_free(&table);
+			return rv;
 		}
 
 		if (filter) {
@@ -351,8 +360,9 @@ static int print_forest(FILE *out, const cli_opts_t *inputs,
 	int color = inputs->color;
 	double uptime;
 
-	if (proc_uptime(&uptime, buff) != 0) {
-		return -1;
+	int rv = proc_uptime(&uptime, buff);
+	if (rv != 0) {
+		return rv;
 	}
 
 	double interval = 0;
@@ -377,7 +387,7 @@ static int print_forest(FILE *out, const cli_opts_t *inputs,
 		command_name_t name = { 0 };
 		int readable = read_cmdline(proc->pid, buff, proc->comm,
 					    inputs->name_max,
-					    color ? &name : NULL);
+					    color ? &name : NULL) == 0;
 		fprintf(out, "%s%*d%s ", color ? "\033[36m" : "",
 			inputs->pid_width, (int)proc->pid, reset);
 		if (proc->usage_hidden) {
@@ -654,16 +664,20 @@ static parse_result_t parse_opts(int argc, char **argv, cli_opts_t *inputs)
 
 /* --- Frames and main loop ----------------------------------------------- */
 
+static void report(const char *what, int rv)
+{
+	fprintf(stderr, "%s: %s\n", what, strerror(rv));
+}
+
 static int print_snapshot(const cli_opts_t *inputs, FILE *out,
 			  snapshot_t *previous, buff_t *buff)
 {
 	snapshot_t current = { 0 };
-	int result = collect_procs(&current, inputs->root,
-				   inputs->use_filter ? &inputs->filter : NULL,
-				   buff);
-
-	if (result != 0) {
-		perror("collect_procs");
+	int rv = collect_procs(&current, inputs->root,
+			       inputs->use_filter ? &inputs->filter : NULL,
+			       buff);
+	if (rv != 0) {
+		report("collect_procs", rv);
 		return 1;
 	}
 
@@ -674,6 +688,7 @@ static int print_snapshot(const cli_opts_t *inputs, FILE *out,
 		return 1;
 	}
 
+	int result = 0;
 	if (!current.matched) {
 		if (!inputs->watch && !inputs->use_filter) {
 			fprintf(stderr, "pid %d not found\n",
@@ -681,9 +696,10 @@ static int print_snapshot(const cli_opts_t *inputs, FILE *out,
 		}
 		result = inputs->watch ? 0 : 1;
 	} else {
-		result = print_trees(out, inputs, &current, previous, buff);
-		if (result != 0) {
-			perror("print_trees");
+		rv = print_trees(out, inputs, &current, previous, buff);
+		if (rv != 0) {
+			report("print_trees", rv);
+			result = 1;
 		}
 	}
 
@@ -694,7 +710,7 @@ static int print_snapshot(const cli_opts_t *inputs, FILE *out,
 		free(current.procs);
 	}
 
-	return result != 0 ? 1 : 0;
+	return result;
 }
 
 /* Bound each frame to the current terminal size so refreshes never scroll. */
@@ -806,8 +822,9 @@ static int read_system(cli_opts_t *inputs, buff_t *buff)
 {
 	proc_system_t sys;
 
-	if (proc_read_system(&sys, buff) != 0) {
-		return -1;
+	int rv = proc_read_system(&sys, buff);
+	if (rv != 0) {
+		return rv;
 	}
 
 	inputs->pid_min = sys.pid_min;
@@ -859,8 +876,9 @@ int main(int argc, char **argv)
 	snapshot_t previous = { 0 };
 	int result = 0;
 
-	if (read_system(&inputs, &buff) != 0) {
-		perror("read_system");
+	int rv = read_system(&inputs, &buff);
+	if (rv != 0) {
+		report("read_system", rv);
 		result = 1;
 	} else if (!inputs.use_filter && inputs.root < inputs.pid_min) {
 		fprintf(stderr, "invalid pid: %s\n", inputs.root_arg);

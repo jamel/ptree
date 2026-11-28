@@ -1,6 +1,7 @@
 /*
  * The interface between ptree.c and an OS backend (proc_linux.c or
- * proc_macos.c), with the process types both sides share.
+ * proc_macos.c), with the process types both sides share. Functions that can
+ * fail return 0 or a positive errno.
  */
 
 #pragma once
@@ -34,28 +35,27 @@ typedef struct {
 
 typedef struct proc_scan proc_scan_t; /* defined by each backend */
 
-/* Start a scan of every process. Returns NULL with errno set on failure. */
-proc_scan_t *proc_scan_open(void);
+/* Start a scan of every process into *out. */
+int proc_scan_open(proc_scan_t **out);
 
 /*
- * Fill *proc with the next process: returns 1 when filled, 0 at the end. The
- * caller zeroes *proc before each call. The backend fills pid, ppid, comm,
- * the usage fields, and usage_hidden, and skips processes that vanish.
+ * Fill *proc with the next process: returns 0 when filled, ENOENT at the end,
+ * or another errno. The caller zeroes *proc before each call. The backend
+ * fills pid, ppid, comm, the usage fields, and usage_hidden, and skips
+ * processes that vanish.
  */
 int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff);
 
 void proc_scan_close(proc_scan_t *scan);
 
 /*
- * Read a raw command line: returns 1 if readable, 0 if not. A readable one
+ * Read a raw command line: returns 0, or why it can't be read. A readable one
  * leaves the arguments NUL-separated in data[0..len), with no trailing NUL,
  * and data[len] == '\0'.
  */
 int proc_read_cmdline(pid_t pid, buff_t *buff);
 
-/* Seconds since boot, on the same clock as proc_t.start_ns. Returns 0, or -1
- * with errno set. */
+/* Seconds since boot, on the same clock as proc_t.start_ns. */
 int proc_uptime(double *seconds, buff_t *buff);
 
-/* Returns 0, or -1 with errno set. */
 int proc_read_system(proc_system_t *sys, buff_t *buff);

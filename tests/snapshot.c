@@ -12,6 +12,7 @@
 
 static pid_t fixture_getpid(void);
 static int fixture_commands;
+static const char *fixture_failing; /* the backend call that fails */
 static int fixture_oom;
 static int fixture_system_reads;
 static void *fixture_realloc(void *data, size_t size);
@@ -35,24 +36,49 @@ static pid_t fixture_getpid(void)
 	return 1000000; /* The harness is outside the synthetic process table. */
 }
 
+/* Fail with errno left different, so a report must use the returned code. */
+static int fixture_fail(const char *call)
+{
+	if (!fixture_failing || strcmp(fixture_failing, call) != 0) {
+		return 0;
+	}
+
+	errno = EINTR;
+
+	return EACCES;
+}
+
 struct proc_scan {
 	size_t cursor;
 };
 
-proc_scan_t *proc_scan_open(void)
+int proc_scan_open(proc_scan_t **out)
 {
 	static proc_scan_t scan;
-	scan.cursor = 0;
+	int rv = fixture_fail("proc_scan_open");
+	if (rv != 0) {
+		return rv;
+	}
 
-	return &scan;
+	scan.cursor = 0;
+	*out = &scan;
+
+	return 0;
 }
 
 int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 {
 	static const pid_t pids[] = { 60, 20, 40, 10, 50, 30 };
 	(void)buff;
+	if (scan->cursor == 2) {
+		int rv = fixture_fail("proc_scan_next");
+		if (rv != 0) {
+			return rv;
+		}
+	}
+
 	if (scan->cursor == sizeof(pids) / sizeof(*pids)) {
-		return 0;
+		return ENOENT;
 	}
 
 	proc->pid = pids[scan->cursor++];
@@ -61,7 +87,7 @@ int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 	proc->rss_bytes = 409600;
 	strcpy(proc->comm, "process");
 
-	return 1;
+	return 0;
 }
 
 void proc_scan_close(proc_scan_t *scan)
@@ -76,7 +102,7 @@ static int fixture_command(buff_t *buff, const char *data, size_t length)
 	buff->data[length] = '\0';
 	buff->len = length;
 
-	return 1;
+	return 0;
 }
 
 int proc_read_cmdline(pid_t pid, buff_t *buff)
@@ -95,6 +121,8 @@ int proc_read_cmdline(pid_t pid, buff_t *buff)
 			return fixture_command(buff, "short", 5);
 		case 30:
 			return fixture_command(buff, "", 0);
+		case 40:
+			return EACCES;
 		case 50:
 			return fixture_command(buff, control,
 					       sizeof(control) - 1);
@@ -107,14 +135,17 @@ int proc_read_cmdline(pid_t pid, buff_t *buff)
 		}
 	}
 
-	errno = ENOENT;
-
-	return 0;
+	return ENOENT;
 }
 
 int proc_uptime(double *seconds, buff_t *buff)
 {
 	(void)buff;
+	int rv = fixture_fail("proc_uptime");
+	if (rv != 0) {
+		return rv;
+	}
+
 	*seconds = 1000.0;
 
 	return 0;
@@ -124,6 +155,11 @@ int proc_read_system(proc_system_t *sys, buff_t *buff)
 {
 	(void)buff;
 	fixture_system_reads++;
+	int rv = fixture_fail("proc_read_system");
+	if (rv != 0) {
+		return rv;
+	}
+
 	*sys = (proc_system_t){
 		.ncores = 8,
 		.pid_min = 1,
@@ -138,6 +174,31 @@ static int run(int argc, char **argv, buff_t *buff)
 {
 	if (argc != 2) {
 		return 2;
+	}
+
+	static const struct {
+		const char *mode;
+		const char *call;
+		int whole_run; /* through ptree_main rather than print_snapshot */
+	} errors[] = {
+		{ "error-scan-open", "proc_scan_open", 1 },
+		{ "error-scan-next", "proc_scan_next", 0 },
+		{ "error-uptime", "proc_uptime", 0 },
+		{ "error-system", "proc_read_system", 1 },
+	};
+	for (size_t i = 0; i < sizeof(errors) / sizeof(*errors); i++) {
+		if (strcmp(argv[1], errors[i].mode) != 0) {
+			continue;
+		}
+
+		fixture_failing = errors[i].call;
+		if (errors[i].whole_run) {
+			char *args[] = { "ptree", "-p", "10", NULL };
+			return ptree_main(3, args);
+		}
+
+		cli_opts_t inputs = { .format = FORMAT_TREE, .root = 10 };
+		return print_snapshot(&inputs, stdout, NULL, buff);
 	}
 
 	if (strcmp(argv[1], "locale") == 0) {

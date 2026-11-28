@@ -32,14 +32,13 @@ static uint64_t timeval_ns(struct timeval tv)
 	return (uint64_t)tv.tv_sec * 1000000000 + (uint64_t)tv.tv_usec * 1000;
 }
 
-/* Returns 0, or -1 with errno set. */
 static int boot_time_ns(uint64_t *ns)
 {
 	int mib[] = { CTL_KERN, KERN_BOOTTIME };
 	struct timeval boot;
 	size_t len = sizeof(boot);
 	if (sysctl(mib, 2, &boot, &len, NULL, 0) != 0) {
-		return -1;
+		return errno;
 	}
 
 	*ns = timeval_ns(boot);
@@ -50,7 +49,6 @@ static int boot_time_ns(uint64_t *ns)
 /*
  * Read the Mach tick rate. mach_timebase_info reports 1/1 to an x86_64 build
  * under Rosetta while libproc still counts native ticks, so ask the kernel.
- * Returns 0, or -1 with errno set.
  */
 static int tick_hz(uint64_t *hz)
 {
@@ -58,12 +56,11 @@ static int tick_hz(uint64_t *hz)
 	int value;
 	size_t len = sizeof(value);
 	if (sysctl(mib, 2, &value, &len, NULL, 0) != 0) {
-		return -1;
+		return errno;
 	}
 
 	if (value <= 0) {
-		errno = EIO;
-		return -1;
+		return EIO;
 	}
 
 	*hz = (uint64_t)value;
@@ -80,32 +77,34 @@ static uint64_t ticks_ns(uint64_t ticks, uint64_t hz)
 /*
  * Read the whole process table. It can grow between the size query and the
  * read, so allocate some slack, and start over if it outgrew that too.
- * Returns NULL with errno set on failure.
  */
-static struct kinfo_proc *read_procs(size_t *n)
+static int read_procs(struct kinfo_proc **out, size_t *n)
 {
 	int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
 	struct kinfo_proc *procs = NULL;
 	size_t len;
+	int rv;
 
 	do {
 		if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0) {
+			rv = errno;
 			break;
 		}
 
 		len += len / 8 + sizeof(*procs);
 		procs = xrealloc(procs, len);
 		if (sysctl(mib, 3, procs, &len, NULL, 0) == 0) {
+			*out = procs;
 			*n = len / sizeof(*procs);
-			return procs;
+			return 0;
 		}
-	} while (errno == ENOMEM);
 
-	int error = errno;
+		rv = errno;
+	} while (rv == ENOMEM);
+
 	free(procs);
-	errno = error;
 
-	return NULL;
+	return rv;
 }
 
 /*
@@ -152,22 +151,25 @@ static size_t procargs_args(char *data, size_t len)
 	return n;
 }
 
-proc_scan_t *proc_scan_open(void)
+int proc_scan_open(proc_scan_t **out)
 {
 	uint64_t boot_ns;
-	if (boot_time_ns(&boot_ns) != 0) {
-		return NULL;
+	int rv = boot_time_ns(&boot_ns);
+	if (rv != 0) {
+		return rv;
 	}
 
 	uint64_t hz;
-	if (tick_hz(&hz) != 0) {
-		return NULL;
+	rv = tick_hz(&hz);
+	if (rv != 0) {
+		return rv;
 	}
 
+	struct kinfo_proc *procs;
 	size_t n;
-	struct kinfo_proc *procs = read_procs(&n);
-	if (!procs) {
-		return NULL;
+	rv = read_procs(&procs, &n);
+	if (rv != 0) {
+		return rv;
 	}
 
 	proc_scan_t *scan = xrealloc(NULL, sizeof(*scan));
@@ -177,8 +179,9 @@ proc_scan_t *proc_scan_open(void)
 		.boot_ns = boot_ns,
 		.tick_hz = hz,
 	};
+	*out = scan;
 
-	return scan;
+	return 0;
 }
 
 int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
@@ -199,7 +202,7 @@ int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 		/* libproc can't read a zombie, but it stays in the tree. */
 		if (kp->kp_proc.p_stat == SZOMB) {
 			proc->usage_hidden = 1;
-			return 1;
+			return 0;
 		}
 
 		struct proc_taskinfo ti;
@@ -217,10 +220,10 @@ int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 			proc->usage_hidden = 1;
 		}
 
-		return 1;
+		return 0;
 	}
 
-	return 0;
+	return ENOENT;
 }
 
 void proc_scan_close(proc_scan_t *scan)
@@ -236,8 +239,12 @@ int proc_read_cmdline(pid_t pid, buff_t *buff)
 		int mib[] = { CTL_KERN, KERN_ARGMAX };
 		int value;
 		size_t len = sizeof(value);
-		if (sysctl(mib, 2, &value, &len, NULL, 0) != 0 || value <= 0) {
-			return 0;
+		if (sysctl(mib, 2, &value, &len, NULL, 0) != 0) {
+			return errno;
+		}
+
+		if (value <= 0) {
+			return EIO;
 		}
 
 		argmax = (size_t)value;
@@ -247,12 +254,12 @@ int proc_read_cmdline(pid_t pid, buff_t *buff)
 	size_t len = argmax;
 	buff_reserve(buff, argmax + 1);
 	if (sysctl(mib, 3, buff->data, &len, NULL, 0) != 0) {
-		return 0;
+		return errno;
 	}
 
 	buff->len = procargs_args(buff->data, len);
 
-	return 1;
+	return 0;
 }
 
 int proc_uptime(double *seconds, buff_t *buff)
@@ -260,13 +267,14 @@ int proc_uptime(double *seconds, buff_t *buff)
 	(void)buff;
 
 	uint64_t boot_ns;
-	if (boot_time_ns(&boot_ns) != 0) {
-		return -1;
+	int rv = boot_time_ns(&boot_ns);
+	if (rv != 0) {
+		return rv;
 	}
 
 	struct timespec now;
 	if (clock_gettime(CLOCK_REALTIME, &now) != 0) {
-		return -1;
+		return errno;
 	}
 
 	uint64_t now_ns =
@@ -282,8 +290,7 @@ int proc_read_system(proc_system_t *sys, buff_t *buff)
 
 	long ncores = sysconf(_SC_NPROCESSORS_ONLN);
 	if (ncores <= 0) {
-		errno = EIO;
-		return -1;
+		return EIO;
 	}
 
 	/* XNU's PID_MAX is 99999, and no sysctl exposes it. */

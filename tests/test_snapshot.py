@@ -50,6 +50,17 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(result.stdout, b"")
         self.assertEqual(result.stderr, b"ptree: out of memory\n")
 
+    def test_backend_errors_report_the_returned_code(self):
+        """Report a failed backend call by the code it returned, with status 1"""
+        for mode, what in (("error-scan-open", "collect_procs"),
+                           ("error-scan-next", "collect_procs"),
+                           ("error-uptime", "print_trees"),
+                           ("error-system", "read_system")):
+            with self.subTest(mode=mode):
+                result = subprocess.run([self.binary, mode], capture_output=True, timeout=3)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (1, b"", f"{what}: Permission denied\n".encode()))
+
     def test_sizes_use_binary_units_with_at_most_five_columns(self):
         """Format byte counts with K, M, G, and T at unit and rounding boundaries"""
         self.assertEqual(self.run_snapshot("sizes").splitlines(), [
