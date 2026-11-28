@@ -7,3 +7,4 @@ tests/render
 tests/sleep
 tests/a-very-long-sleeper-name
 tests/macos
+tests/linux

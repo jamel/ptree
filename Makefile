@@ -28,6 +28,9 @@ TEST_PROGRAMS := \
 ifeq ($(OS),Darwin)
   TEST_PROGRAMS += tests/macos
 endif
+ifeq ($(OS),Linux)
+  TEST_PROGRAMS += tests/linux
+endif
 
 .PHONY: all test bench fmt clean FORCE
 
@@ -67,6 +70,9 @@ tests/render: tests/render.c ptree.c mem.c mem.h proc.h $(BACKEND)
 	$(CC) $(CFLAGS) -I. -o $@ $< mem.c $(BACKEND)
 
 tests/macos: tests/macos.c proc_macos.c ptree.c mem.c mem.h proc.h
+	$(CC) $(CFLAGS) -I. -o $@ $< mem.c
+
+tests/linux: tests/linux.c proc_linux.c mem.c mem.h proc.h
 	$(CC) $(CFLAGS) -I. -o $@ $< mem.c
 
 tests/sleep tests/a-very-long-sleeper-name: tests/sleeper.c

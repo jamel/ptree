@@ -145,10 +145,15 @@ int proc_scan_open(proc_scan_t **out)
 
 int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 {
-	struct dirent *e;
-
 	/* Skip entries that aren't processes, and processes that have gone. */
-	while ((e = readdir(scan->dir)) != NULL) {
+	for (;;) {
+		/* readdir also returns NULL at the end, leaving errno alone. */
+		errno = 0;
+		struct dirent *e = readdir(scan->dir);
+		if (!e) {
+			return errno != 0 ? errno : ENOENT;
+		}
+
 		if (!is_all_digits(e->d_name)) {
 			continue;
 		}
@@ -159,8 +164,6 @@ int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 			return 0;
 		}
 	}
-
-	return ENOENT;
 }
 
 void proc_scan_close(proc_scan_t *scan)
