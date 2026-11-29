@@ -33,98 +33,6 @@
 #include "render.h"
 #include "snapshot.h"
 
-/* --- Scanning processes ------------------------------------------------- */
-
-/* Read a command line into buff with its arguments joined by spaces, leaving
- * its length in buff->len. */
-static int read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *buff,
-			const char *comm, size_t name_max, command_name_t *name)
-{
-	buff->len = 0;
-
-	int rv = proc_read_cmdline(backend, pid, buff);
-	if (rv != 0) {
-		return rv;
-	}
-
-	if (name) {
-		/* NULs still separate the arguments here, so spaces in paths are safe. */
-		*name = find_command_name(buff, comm, name_max);
-	}
-
-	for (size_t i = 0; i < buff->len; i++) {
-		if (buff->data[i] == '\0') {
-			buff->data[i] = ' ';
-		}
-	}
-
-	return 0;
-}
-
-/* Unreadable and empty command lines never match. */
-static int matches_filter(proc_backend_t *backend, pid_t pid,
-			  const regex_t *filter, buff_t *buff)
-{
-	int rv = read_cmdline(backend, pid, buff, NULL, 0, NULL);
-	if (rv != 0 || !*buff->data) {
-		return 0;
-	}
-
-	return regexec(filter, buff->data, 0, NULL, 0) == 0;
-}
-
-/* Scan the processes into a table sorted by PID, selecting the root or filter
- * matches. */
-static int collect_procs(proc_backend_t *backend, snapshot_t *out, pid_t root,
-			 const regex_t *filter, buff_t *buff)
-{
-	int rv = proc_scan_start(backend);
-	if (rv != 0) {
-		return rv;
-	}
-
-	buff_t table = { 0 };
-	size_t n = 0, matched = 0;
-	pid_t self = getpid();
-
-	for (;;) {
-		rv = buff_reserve(&table, (n + 1) * sizeof(proc_t));
-		if (rv != 0) {
-			break;
-		}
-
-		proc_t *proc = (proc_t *)table.data + n;
-		*proc = (proc_t){ 0 };
-		rv = proc_scan_next(backend, proc);
-		if (rv != 0) {
-			break;
-		}
-
-		if (filter) {
-			/* ptree's own arguments contain the pattern. */
-			proc->selected = proc->pid != self &&
-					 matches_filter(backend, proc->pid,
-							filter, buff);
-		} else {
-			proc->selected = proc->pid == root;
-		}
-		matched += (size_t)proc->selected;
-		n++;
-	}
-
-	if (rv != ENOENT) {
-		buff_free(&table);
-		return rv;
-	}
-
-	sort_procs((proc_t *)table.data, n);
-	out->procs = (proc_t *)table.data;
-	out->n = n;
-	out->matched = matched;
-
-	return 0;
-}
-
 /* --- Selection and output ----------------------------------------------- */
 
 /* Keep text on one display line, including in terminal watch mode: control
@@ -164,20 +72,13 @@ static void print_command(FILE *out, const char *command, size_t n,
 	print_text(out, command + name.end, n - name.end);
 }
 
-/* Render the tree under each root. print_trees has linked every child list. */
-static int print_forest(proc_backend_t *backend, FILE *out,
-			const cli_opts_t *opts, const snapshot_t *current,
+/* Render the tree under each root, from the child lists linked in PID order. */
+static int print_forest(FILE *out, const cli_opts_t *opts, snapshot_t *current,
 			const snapshot_t *previous, const size_t *roots,
-			size_t nroots, buff_t *buff)
+			size_t nroots)
 {
 	const proc_t *procs = current->procs;
 	int color = opts->color;
-	double uptime;
-
-	int rv = proc_uptime(backend, &uptime);
-	if (rv != 0) {
-		return rv;
-	}
 
 	double interval = 0;
 	if (previous && previous->procs) {
@@ -188,10 +89,12 @@ static int print_forest(proc_backend_t *backend, FILE *out,
 				   1e9;
 	}
 
-	size_t *ancestors = malloc(current->n * sizeof(*ancestors));
-	if (!ancestors) {
-		return ENOMEM;
+	int rv = buff_reserve(&current->stack, current->n * sizeof(size_t));
+	if (rv != 0) {
+		return rv;
 	}
+
+	size_t *ancestors = (size_t *)current->stack.data;
 
 	const char *reset = color ? "\033[0m" : "";
 	fprintf(out, "%s%*s %*s %*s %s%s\n", color ? "\033[1m" : "",
@@ -201,18 +104,14 @@ static int print_forest(proc_backend_t *backend, FILE *out,
 	size_t depth = 0, root = 0;
 	for (size_t cur = nroots ? roots[0] : SIZE_MAX; cur != SIZE_MAX;) {
 		const proc_t *proc = &procs[cur];
-		command_name_t name = { 0 };
-		rv = read_cmdline(backend, proc->pid, buff, proc->comm,
-				  opts->name_max, color ? &name : NULL);
-		int readable = (rv == 0);
 		fprintf(out, "%s%*d%s ", color ? "\033[36m" : "",
 			opts->pid_width, (int)proc->pid, reset);
 		if (proc->usage_hidden) {
 			fprintf(out, "%*s %*s ", opts->cpu_width, "-",
 				opts->mem_width, "-");
 		} else {
-			double cpu =
-				cpu_usage(proc, previous, uptime, interval);
+			double cpu = cpu_usage(proc, previous, current->uptime,
+					       interval);
 			uint64_t bytes = proc->rss_bytes;
 			char rss[16];
 			format_size(rss, sizeof(rss), bytes);
@@ -236,8 +135,10 @@ static int print_forest(proc_backend_t *backend, FILE *out,
 			fputs(" \\_ ", out);
 			fputs(reset, out);
 		}
-		if (readable && buff->len) {
-			print_command(out, buff->data, buff->len, name, color);
+		if (proc->cmdline_len) {
+			print_command(out,
+				      current->commands.data + proc->cmdline,
+				      proc->cmdline_len, proc->name, color);
 		} else {
 			size_t length = strlen(proc->comm);
 			fputc('[', out);
@@ -263,93 +164,52 @@ static int print_forest(proc_backend_t *backend, FILE *out,
 		}
 	}
 
-	free(ancestors);
-
 	return 0;
 }
 
 /*
- * Link children, then BFS from the selected processes, selecting each
- * descendant once. Lists keep scan order; tree siblings are in PID order.
- * The table must be sorted by sort_procs, as collect_procs returns it.
+ * Print what collect selected: a tree of the matched processes whose parent
+ * isn't selected, or a list in scan order, relinked so that descendants follow
+ * the same order.
  */
-static int print_trees(proc_backend_t *backend, FILE *out,
-		       const cli_opts_t *opts, snapshot_t *current,
-		       const snapshot_t *previous, buff_t *buff)
+static int print_trees(FILE *out, const cli_opts_t *opts, snapshot_t *current,
+		       const snapshot_t *previous)
 {
 	proc_t *procs = current->procs;
-	size_t n = current->n;
-	int tree = opts->format == FORMAT_TREE;
-	size_t *queue = malloc(n * sizeof(*queue));
-	if (!queue) {
-		return ENOMEM;
-	}
 
-	/* Queue every process in output order, then link back to front so that
-     * each child list follows the same order. */
-	for (size_t i = 0; i < n; i++) {
-		queue[tree ? i : procs[i].order] = i;
-		procs[i].child = SIZE_MAX;
-	}
-
-	for (size_t i = n; i-- > 0;) {
-		size_t child = queue[i];
-		size_t parent = find_proc(procs, n, procs[child].ppid);
-		if (parent == child) {
-			parent = SIZE_MAX;
-		}
-		procs[child].parent = parent;
-		procs[child].sibling = SIZE_MAX;
-		if (parent != SIZE_MAX) {
-			procs[child].sibling = procs[parent].child;
-			procs[parent].child = child;
-		}
-	}
-
-	/* Keep the matched processes at the front and append their descendants. */
-	size_t head = 0, tail = 0;
-	for (size_t i = 0; i < n; i++) {
-		if (procs[queue[i]].selected) {
-			queue[tail++] = queue[i];
-		}
-	}
-
-	size_t matched = tail;
-	while (head < tail) {
-		size_t cur = queue[head++];
-		for (size_t child = procs[cur].child; child != SIZE_MAX;
-		     child = procs[child].sibling) {
-			if (!procs[child].selected) {
-				procs[child].selected = 1;
-				queue[tail++] = child;
-			}
-		}
-	}
-
-	int result = 0;
-	if (tree) {
-		/* Of the processes matched up front, those whose parent is absent or
-         * unselected are the roots of the displayed forest. */
+	if (opts->format == FORMAT_TREE) {
+		size_t *roots = (size_t *)current->queue.data;
 		size_t nroots = 0;
-		for (size_t i = 0; i < matched; i++) {
-			size_t parent = procs[queue[i]].parent;
-			if (parent == SIZE_MAX || !procs[parent].selected) {
-				queue[nroots++] = queue[i];
+		for (size_t i = 0; i < current->n; i++) {
+			size_t parent = procs[i].parent;
+			if (procs[i].matched &&
+			    (parent == SIZE_MAX || !procs[parent].selected)) {
+				roots[nroots++] = i;
 			}
 		}
-		result = print_forest(backend, out, opts, current, previous,
-				      queue, nroots, buff);
-	} else {
-		char separator = opts->format == FORMAT_COMMA ? ',' : '\n';
-		for (size_t i = 0; i < tail; i++) {
-			fprintf(out, "%d", (int)procs[queue[i]].pid);
-			fputc(i + 1 < tail ? separator : '\n', out);
-		}
+
+		current->queue.len = nroots * sizeof(*roots);
+
+		return print_forest(out, opts, current, previous, roots,
+				    nroots);
 	}
 
-	free(queue);
+	int rv = link_children(current, 1);
+	if (rv != 0) {
+		return rv;
+	}
 
-	return result;
+	select_procs(current);
+
+	const size_t *queue = (const size_t *)current->queue.data;
+	size_t n = current->queue.len / sizeof(*queue);
+	char separator = opts->format == FORMAT_COMMA ? ',' : '\n';
+	for (size_t i = 0; i < n; i++) {
+		fprintf(out, "%d", (int)procs[queue[i]].pid);
+		fputc(i + 1 < n ? separator : '\n', out);
+	}
+
+	return 0;
 }
 
 /* --- Frames and main loop ----------------------------------------------- */
@@ -360,45 +220,39 @@ static void report(const char *what, int rv)
 }
 
 static int print_snapshot(proc_backend_t *backend, const cli_opts_t *opts,
-			  FILE *out, snapshot_t *previous, buff_t *buff)
+			  FILE *out, snapshot_t *current,
+			  const snapshot_t *previous)
 {
-	snapshot_t current = { 0 };
-	int rv = collect_procs(backend, &current, opts->root,
-			       opts->use_filter ? &opts->filter : NULL, buff);
+	int rv = collect(backend, opts->root,
+			 opts->use_filter ? &opts->filter : NULL, current);
 	if (rv != 0) {
-		report("collect_procs", rv);
+		report("collect", rv);
 		return 1;
 	}
 
-	if (previous &&
-	    clock_gettime(CLOCK_MONOTONIC, &current.sampled_at) != 0) {
-		perror("clock_gettime");
-		free(current.procs);
-		return 1;
-	}
-
-	int result = 0;
-	if (!current.matched) {
+	if (!current->matched) {
 		if (!opts->watch && !opts->use_filter) {
 			fprintf(stderr, "pid %d not found\n", (int)opts->root);
 		}
-		result = opts->watch ? 0 : 1;
-	} else {
-		rv = print_trees(backend, out, opts, &current, previous, buff);
+
+		return opts->watch ? 0 : 1;
+	}
+
+	if (opts->format == FORMAT_TREE) {
+		rv = read_commands(backend, opts->name_max, current);
 		if (rv != 0) {
-			report("print_trees", rv);
-			result = 1;
+			report("read_commands", rv);
+			return 1;
 		}
 	}
 
-	if (previous) {
-		free(previous->procs);
-		*previous = current;
-	} else {
-		free(current.procs);
+	rv = print_trees(out, opts, current, previous);
+	if (rv != 0) {
+		report("print_trees", rv);
+		return 1;
 	}
 
-	return result;
+	return 0;
 }
 
 /* Bound each frame to the current terminal size so refreshes never scroll. */
@@ -476,11 +330,11 @@ static void redraw(const char *frame, int color, locale_t display_locale)
 }
 
 static int refresh(proc_backend_t *backend, const cli_opts_t *opts,
-		   int terminal, snapshot_t *previous, locale_t display_locale,
-		   buff_t *buff)
+		   int terminal, snapshot_t *current,
+		   const snapshot_t *previous, locale_t display_locale)
 {
 	if (!terminal) {
-		return print_snapshot(backend, opts, stdout, previous, buff);
+		return print_snapshot(backend, opts, stdout, current, previous);
 	}
 
 	char *frame = NULL;
@@ -491,7 +345,7 @@ static int refresh(proc_backend_t *backend, const cli_opts_t *opts,
 		return 1;
 	}
 
-	int result = print_snapshot(backend, opts, out, previous, buff);
+	int result = print_snapshot(backend, opts, out, current, previous);
 	if (fclose(out) != 0) {
 		perror("fclose");
 		result = 1;
@@ -551,9 +405,11 @@ int main(int argc, char **argv)
 		display_locale = newlocale(LC_CTYPE_MASK, "", (locale_t)0);
 	}
 
-	/* scratch buffer for command lines, reused across frames */
-	buff_t buff = { 0 };
-	snapshot_t previous = { 0 };
+	/* Tree watch frames swap the two, keeping the last one for CPU deltas. */
+	snapshot_t snapshots[2] = { 0 };
+	snapshot_t *current = &snapshots[0];
+	snapshot_t *previous = &snapshots[1];
+	int history = opts.watch && opts.format == FORMAT_TREE;
 	proc_backend_t *backend = NULL;
 	proc_system_t sys;
 	int result = 0;
@@ -572,10 +428,8 @@ int main(int argc, char **argv)
 
 	while (result == 0) {
 		result = refresh(backend, &opts, opts.watch && terminal,
-				 opts.watch && opts.format == FORMAT_TREE ?
-					 &previous :
-					 NULL,
-				 display_locale, &buff);
+				 current, history ? previous : NULL,
+				 display_locale);
 
 		if (fflush(stdout) != 0) {
 			perror("stdout");
@@ -584,6 +438,12 @@ int main(int argc, char **argv)
 
 		if (result != 0 || !opts.watch) {
 			break;
+		}
+
+		if (history) {
+			snapshot_t *last = current;
+			current = previous;
+			previous = last;
 		}
 
 		struct timespec remaining = opts.interval;
@@ -596,8 +456,8 @@ int main(int argc, char **argv)
 		}
 	}
 
-	free(previous.procs);
-	buff_free(&buff);
+	snapshot_free(&snapshots[0]);
+	snapshot_free(&snapshots[1]);
 
 	if (backend) {
 		proc_backend_close(backend);

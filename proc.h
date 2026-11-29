@@ -1,7 +1,8 @@
 /*
- * The interface between ptree.c and an OS backend (proc_linux.c or
- * proc_macos.c), with the process types both sides share. Each program links
- * one backend. Functions that can fail return 0 or a positive errno.
+ * The interface to an OS backend (proc_linux.c or proc_macos.c), with the
+ * process types both sides share. ptree.c opens and closes the backend, and
+ * collect.c reads the processes through it. Each program links one backend.
+ * Functions that can fail return 0 or a positive errno.
  */
 
 #pragma once
@@ -12,18 +13,28 @@
 
 #include "mem.h"
 
+/* The part of a command line to highlight: [start, end). */
+typedef struct {
+	size_t start;
+	size_t end;
+} command_name_t;
+
 typedef struct {
 	pid_t pid;
 	pid_t ppid;
-	int selected;
+	int matched; /* chosen by -p or -f */
+	int selected; /* matched, or a descendant of a matched process */
 	int usage_hidden; /* CPU and RSS unreadable; 0 = readable */
 	uint64_t utime_ns, stime_ns; /* CPU time */
 	uint64_t start_ns; /* start time, ns since boot */
 	uint64_t rss_bytes;
 	char comm[256];
 	size_t order; /* position in the scan */
-	/* table indices or SIZE_MAX, linked by print_trees */
+	/* table indices or SIZE_MAX, set by find_parents and link_children */
 	size_t parent, child, sibling;
+	size_t cmdline; /* offset of the command line in the snapshot's commands */
+	size_t cmdline_len; /* 0 when unread, empty or unreadable */
+	command_name_t name; /* the part of the command line to highlight */
 } proc_t;
 
 typedef struct {
@@ -32,12 +43,6 @@ typedef struct {
 	int pid_max; /* highest PID + 1, for the PID column width */
 	size_t name_max; /* the name length the OS truncates to */
 } proc_system_t;
-
-/* The part of a command line to highlight: [start, end). */
-typedef struct {
-	size_t start;
-	size_t end;
-} command_name_t;
 
 typedef struct proc_backend proc_backend_t; /* defined by each backend */
 

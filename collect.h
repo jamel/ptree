@@ -4,10 +4,13 @@
 
 #pragma once
 
+#include <regex.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 #include "mem.h"
 #include "proc.h"
+#include "snapshot.h"
 
 /*
  * Pick the part of a NUL-separated command line to highlight: the argument
@@ -17,3 +20,19 @@
  */
 command_name_t find_command_name(const buff_t *cmdline, const char *comm,
 				 size_t name_max);
+
+/*
+ * Scan every process into snap, reusing its buffers: sort by PID, mark the
+ * root or the filter's matches (never ptree itself), link children in PID
+ * order, select descendants, and record the uptime and the CLOCK_MONOTONIC
+ * sampling time.
+ */
+int collect(proc_backend_t *backend, pid_t root, const regex_t *filter,
+	    snapshot_t *snap);
+
+/*
+ * Read the selected processes' command lines into snap->commands, with NULs
+ * turned into spaces and each one's highlight range. A process whose command
+ * line can't be read gets cmdline_len 0; only ENOMEM fails the call.
+ */
+int read_commands(proc_backend_t *backend, size_t name_max, snapshot_t *snap);

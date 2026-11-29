@@ -28,6 +28,7 @@ HEADERS := mem.h proc.h proc_linux.h proc_macos.h snapshot.h collect.h render.h 
 UTEST_SRC := \
 	tests/utest.c \
 	tests/test.c \
+	tests/fake_backend.c \
 	tests/test_mem.c \
 	tests/test_snapshot.c \
 	tests/test_collect.c \
@@ -78,14 +79,14 @@ endif
 $(COMMIT_STAMP):
 	@printf '%s\n' '$(GIT_COMMIT)' > $@
 
-tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h $(LIB_OBJ) $(HEADERS)
+tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h tests/fake_backend.h $(LIB_OBJ) $(HEADERS)
 	$(CC) $(CFLAGS) -I. -o $@ $(UTEST_SRC) $(LIB_OBJ) $(LDLIBS)
 
 tests/utest-os: $(UTEST_OS_SRC) tests/test.h tests/suites.h mem.o $(BACKEND:.c=.o) $(HEADERS)
 	$(CC) $(CFLAGS) -I. -o $@ $(UTEST_OS_SRC) mem.o $(BACKEND:.c=.o) $(LDLIBS)
 
-tests/snapshot: tests/snapshot.c tests/fake_backend.c tests/fake_backend.h ptree.c mem.c $(LIB_OBJ) $(HEADERS)
-	$(CC) $(CFLAGS) -I. -o $@ $< tests/fake_backend.c $(filter-out mem.o,$(LIB_OBJ))
+tests/snapshot: tests/snapshot.c tests/fake_backend.c tests/fake_backend.h ptree.c $(LIB_OBJ) $(HEADERS)
+	$(CC) $(CFLAGS) -I. -o $@ $< tests/fake_backend.c $(LIB_OBJ)
 
 tests/render: tests/render.c ptree.c $(LIB_OBJ) $(HEADERS) $(BACKEND)
 	$(CC) $(CFLAGS) -I. -o $@ $< $(LIB_OBJ) $(BACKEND)

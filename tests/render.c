@@ -14,7 +14,7 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
-	proc_t old = { .pid = getpid(), .selected = 1, .start_ns = 1 };
+	proc_t old = { .pid = getpid(), .matched = 1, .start_ns = 1 };
 	proc_t proc = old;
 	proc.utime_ns = 1000000000ULL * strtoul(argv[1], NULL, 10);
 	proc.rss_bytes = (uint64_t)strtoul(argv[2], NULL, 10) << 20;
@@ -26,6 +26,7 @@ int main(int argc, char **argv)
 	snapshot_t current = {
 		.procs = &proc,
 		.n = 1,
+		.uptime = 101,
 		.sampled_at = { .tv_sec = 101 },
 	};
 	proc_backend_t *backend;
@@ -35,13 +36,24 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
-	buff_t buff = { 0 };
 	cli_opts_t inputs = { .format = FORMAT_TREE, .color = 1 };
 	read_system(&sys, &inputs);
 
-	int result = print_trees(backend, stdout, &inputs, &current, &previous,
-				 &buff);
-	buff_free(&buff);
+	/* As collect leaves it, with this program's own command line. */
+	find_parents(&current);
+	rv = link_children(&current, 0);
+	if (rv != 0) {
+		return 2;
+	}
+
+	select_procs(&current);
+	rv = read_commands(backend, sys.name_max, &current);
+	if (rv != 0) {
+		return 2;
+	}
+
+	int result = print_trees(stdout, &inputs, &current, &previous);
+	snapshot_free(&current);
 	proc_backend_close(backend);
 
 	return result;

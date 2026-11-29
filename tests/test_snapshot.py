@@ -43,24 +43,6 @@ class SnapshotTests(unittest.TestCase):
                          "     50   0.0     0  \\_ []\n"
                          "     40   0.0     0 []\n")
 
-    def test_out_of_memory_stops_with_status_one(self):
-        """Report an allocation failure by its code and exit with status 1"""
-        result = subprocess.run([self.binary, "oom"], capture_output=True, timeout=3)
-        self.assertEqual(result.returncode, 1)
-        self.assertEqual(result.stdout, b"")
-        self.assertEqual(result.stderr, b"collect_procs: Cannot allocate memory\n")
-
-    def test_backend_errors_report_the_returned_code(self):
-        """Report a failed backend call by the code it returned, with status 1"""
-        for mode, what in (("error-scan-start", "collect_procs"),
-                           ("error-scan-next", "collect_procs"),
-                           ("error-uptime", "print_trees"),
-                           ("error-open", "proc_backend_open")):
-            with self.subTest(mode=mode):
-                result = subprocess.run([self.binary, mode], capture_output=True, timeout=3)
-                self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                 (1, b"", f"{what}: Permission denied\n".encode()))
-
     def test_hidden_usage_renders_dashes(self):
         """Show uncolored dashes for CPU and RSS that cannot be read"""
         self.assertEqual(self.run_snapshot("usage-hidden"),
@@ -86,27 +68,6 @@ class SnapshotTests(unittest.TestCase):
     def test_cpu_history_after_empty_frame_keeps_all_discovered_processes(self):
         """Use the prior sample after an empty frame with shuffled discovery"""
         self.assertEqual(self.cpu_values("cpu-after-empty-frame"), [900, 800, 700, 700, 500, 400])
-
-    def test_commands_remain_fresh_after_long_empty_and_unreadable_reads(self):
-        """Render fresh commands across long, short, empty, and unavailable reads"""
-        lines = self.run_snapshot("commands").splitlines()
-        commands = [line.split(maxsplit=3)[3] for line in lines if "COMMAND" not in line]
-        expected = ["x" * 5000 + " tail", "short", "[process]", "[process]", "line?break", "before"]
-        self.assertEqual(commands, expected + expected[:-1] + ["after"])
-
-    def test_command_filter_does_not_reuse_empty_or_unreadable_contents(self):
-        """Do not match stale command contents while filtering a process scan"""
-        self.assertEqual(self.run_snapshot("commands-filter"),
-                         "    PID  %CPU   RSS COMMAND\n"
-                         "     20   2.0  400K short\n")
-
-    def test_command_highlighting_survives_buffer_reuse(self):
-        """Preserve command highlighting after buffer growth and empty reads"""
-        import re
-        colored = self.run_snapshot("commands-color")
-        self.assertIn("\x1b[97mshort\x1b[0m", colored)
-        self.assertIn("[\x1b[97mprocess\x1b[0m]", colored)
-        self.assertEqual(re.sub(r"\x1b\[[0-9;]*m", "", colored), self.run_snapshot("commands"))
 
     def test_redraw_restores_the_callers_thread_locale(self):
         """Render Unicode and restore a non-global caller locale"""

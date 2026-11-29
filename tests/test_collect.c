@@ -1,4 +1,14 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
+#include <regex.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <unistd.h>
+
 #include "collect.h"
+#include "fake_backend.h"
+#include "snapshot.h"
 #include "suites.h"
 #include "test.h"
 
@@ -157,6 +167,333 @@ static void test_collect_name_empty_arguments(void)
 	buff_free(&text);
 }
 
+#define PROC(p, pp) { .proc = { .pid = (p), .ppid = (pp), .comm = "process" } }
+
+/* Serve n processes from procs, with an uptime of 1000. */
+static void serve(fake_proc_t *procs, size_t n)
+{
+	*fake_backend = (proc_backend_t){
+		.procs = procs,
+		.n = n,
+		.uptime = 1000,
+	};
+}
+
+/* 10, with child 20, grandchild 30, and the unrelated 40. */
+static void serve_family(fake_proc_t procs[4])
+{
+	const fake_proc_t family[] = {
+		PROC(10, 1),
+		PROC(20, 10),
+		PROC(30, 20),
+		PROC(40, 1),
+	};
+
+	memcpy(procs, family, sizeof(family));
+	serve(procs, 4);
+}
+
+static void set_cmdline(fake_proc_t *entry, const char *cmdline, size_t len)
+{
+	entry->cmdline = cmdline;
+	entry->cmdline_len = len;
+	entry->cmdline_error = 0;
+}
+
+/*
+ * Six processes under 10 in scan order 60, 20, 40, 10, 50, 30, with 60 and
+ * 40 under 20: a long command line with an empty argument (10), "short"
+ * (20), an empty one (30), an unreadable one (40), a control character (50)
+ * and "before" (60).
+ */
+static void serve_commands(fake_proc_t procs[6])
+{
+	static char long_command[5005];
+	static const char control[] = "line\nbreak";
+	const fake_proc_t commands[] = {
+		PROC(60, 20), PROC(20, 10), PROC(40, 20),
+		PROC(10, 1),  PROC(50, 10), PROC(30, 10),
+	};
+
+	memset(long_command, 'x', 5000);
+	memcpy(long_command + 5000, "\0tail", 5);
+	memcpy(procs, commands, sizeof(commands));
+	set_cmdline(&procs[0], "before", 6);
+	set_cmdline(&procs[1], "short", 5);
+	procs[2].cmdline_error = EACCES;
+	set_cmdline(&procs[3], long_command, sizeof(long_command));
+	set_cmdline(&procs[4], control, sizeof(control) - 1);
+	set_cmdline(&procs[5], "", 0);
+	serve(procs, 6);
+}
+
+static const proc_t *entry(const snapshot_t *snap, pid_t pid)
+{
+	size_t index = find_proc(snap->procs, snap->n, pid);
+	T_NE(index, SIZE_MAX);
+
+	return &snap->procs[index];
+}
+
+/* Collect and read the command lines with name_max 15, as one frame. */
+static void frame(pid_t root, snapshot_t *snap)
+{
+	T_OK(collect(fake_backend, root, NULL, snap));
+	T_OK(read_commands(fake_backend, LINUX_NAME_MAX, snap));
+}
+
+#define T_COMMAND(snap, pid, text, len)                                    \
+	do {                                                               \
+		const proc_t *t_p_ = entry(snap, pid);                     \
+		T_EQ(t_p_->cmdline_len, len);                              \
+		T_MEMEQ((snap)->commands.data + t_p_->cmdline, text, len); \
+	} while (0)
+
+static void test_collect_root_and_descendants(void)
+{
+	fake_proc_t procs[4];
+	snapshot_t snap = { 0 };
+
+	serve_family(procs);
+	T_OK(collect(fake_backend, 10, NULL, &snap));
+	T_EQ(snap.n, 4);
+	T_EQ(snap.matched, 1);
+	T_EQ(entry(&snap, 10)->matched, 1);
+	T_EQ(entry(&snap, 20)->matched, 0);
+	T_EQ(entry(&snap, 10)->selected, 1);
+	T_EQ(entry(&snap, 20)->selected, 1);
+	T_EQ(entry(&snap, 30)->selected, 1);
+	T_EQ(entry(&snap, 40)->selected, 0);
+	T_NEAR(snap.uptime, 1000, 0);
+	T_CHECK(snap.sampled_at.tv_sec != 0 || snap.sampled_at.tv_nsec != 0);
+	snapshot_free(&snap);
+}
+
+static void test_collect_without_match_keeps_table(void)
+{
+	fake_proc_t procs[4];
+	snapshot_t snap = { 0 };
+
+	serve_family(procs);
+	T_OK(collect(fake_backend, 999, NULL, &snap));
+	T_EQ(snap.n, 4);
+	T_EQ(snap.matched, 0);
+	for (size_t i = 0; i < snap.n; i++) {
+		T_EQ(snap.procs[i].selected, 0);
+	}
+
+	snapshot_free(&snap);
+}
+
+static void compile(const char *pattern, regex_t *filter)
+{
+	T_EQ(regcomp(filter, pattern, REG_EXTENDED | REG_NOSUB), 0);
+}
+
+static void test_collect_filter_skips_self(void)
+{
+	fake_proc_t procs[] = {
+		PROC(getpid(), 1),
+		PROC(20, 1),
+	};
+	snapshot_t snap = { 0 };
+	regex_t filter;
+
+	set_cmdline(&procs[0], "short", 5);
+	set_cmdline(&procs[1], "short", 5);
+	serve(procs, 2);
+	compile("short", &filter);
+	T_OK(collect(fake_backend, 0, &filter, &snap));
+	T_EQ(snap.matched, 1);
+	T_EQ(entry(&snap, 20)->matched, 1);
+	T_EQ(entry(&snap, getpid())->matched, 0);
+	regfree(&filter);
+	snapshot_free(&snap);
+}
+
+static void test_collect_filter_ignores_unreadable_and_empty(void)
+{
+	fake_proc_t procs[6];
+	snapshot_t snap = { 0 };
+	regex_t filter;
+
+	serve_commands(procs);
+	compile("^short$", &filter);
+	T_OK(collect(fake_backend, 0, &filter, &snap));
+	T_EQ(snap.n, 6);
+	T_EQ(snap.matched, 1);
+	T_EQ(entry(&snap, 20)->matched, 1);
+	T_EQ(entry(&snap, 40)->matched, 0);
+	T_EQ(entry(&snap, 30)->matched, 0);
+	T_EQ(snap.commands.len, 0);
+	regfree(&filter);
+	snapshot_free(&snap);
+}
+
+static void test_collect_reports_backend_errors(void)
+{
+	static const fake_call_t calls[] = {
+		FAKE_SCAN_START,
+		FAKE_SCAN_NEXT,
+		FAKE_UPTIME,
+	};
+	fake_proc_t procs[4];
+	snapshot_t snap = { 0 };
+	regex_t filter;
+
+	for (size_t i = 0; i < sizeof(calls) / sizeof(*calls); i++) {
+		serve_family(procs);
+		fake_backend->failing = calls[i];
+		fake_backend->fail_code = EACCES;
+		fake_backend->fail_at = 2;
+		T_ERR(collect(fake_backend, 10, NULL, &snap), EACCES);
+	}
+
+	serve_family(procs);
+	fake_backend->failing = FAKE_READ_CMDLINE;
+	fake_backend->fail_code = ENOMEM;
+	compile("x", &filter);
+	T_ERR(collect(fake_backend, 0, &filter, &snap), ENOMEM);
+	regfree(&filter);
+	snapshot_free(&snap);
+}
+
+static void test_read_commands_selected_only(void)
+{
+	fake_proc_t procs[4];
+	snapshot_t snap = { 0 };
+
+	serve_family(procs);
+	frame(10, &snap);
+	T_EQ(fake_backend->cmdline_reads, 3);
+	T_EQ(entry(&snap, 40)->cmdline_len, 0);
+	snapshot_free(&snap);
+}
+
+static void check_commands(const snapshot_t *snap, const char *last)
+{
+	static char long_text[5005];
+
+	memset(long_text, 'x', 5000);
+	memcpy(long_text + 5000, " tail", 5);
+	T_COMMAND(snap, 10, long_text, sizeof(long_text));
+	T_COMMAND(snap, 20, "short", 5);
+	T_COMMAND(snap, 30, "", 0);
+	T_COMMAND(snap, 40, "", 0);
+	T_COMMAND(snap, 50, "line\nbreak", 10);
+	T_COMMAND(snap, 60, last, strlen(last));
+}
+
+static void test_read_commands_fresh_across_frames(void)
+{
+	fake_proc_t procs[6];
+	snapshot_t snap = { 0 };
+
+	serve_commands(procs);
+	frame(10, &snap);
+	T_EQ(snap.n, 6);
+	check_commands(&snap, "before");
+
+	set_cmdline(&procs[0], "after", 5);
+	frame(10, &snap);
+	T_EQ(snap.n, 6);
+	check_commands(&snap, "after");
+	snapshot_free(&snap);
+}
+
+static void test_read_commands_highlight(void)
+{
+	fake_proc_t procs[6];
+	snapshot_t snap = { 0 };
+
+	serve_commands(procs);
+	frame(10, &snap);
+	T_EQ(entry(&snap, 20)->name.start, 0);
+	T_EQ(entry(&snap, 20)->name.end, 5);
+	T_EQ(entry(&snap, 10)->name.start, 0);
+	T_EQ(entry(&snap, 10)->name.end, 5000);
+	snapshot_free(&snap);
+}
+
+static void test_read_commands_errors(void)
+{
+	fake_proc_t procs[6];
+	snapshot_t snap = { 0 };
+
+	serve_commands(procs);
+	frame(10, &snap);
+	T_COMMAND(&snap, 20, "short", 5);
+	fake_backend->failing = FAKE_READ_CMDLINE;
+	fake_backend->fail_code = ENOMEM;
+	T_ERR(read_commands(fake_backend, LINUX_NAME_MAX, &snap), ENOMEM);
+
+	fake_backend->fail_code = EACCES;
+	T_OK(read_commands(fake_backend, LINUX_NAME_MAX, &snap));
+	for (size_t i = 0; i < snap.n; i++) {
+		T_EQ(snap.procs[i].cmdline_len, 0);
+	}
+
+	snapshot_free(&snap);
+}
+
+static void test_collect_reuse_drops_stale_processes(void)
+{
+	fake_proc_t procs[6];
+	snapshot_t snap = { 0 };
+
+	serve_commands(procs);
+	frame(20, &snap);
+	T_EQ(snap.n, 6);
+	T_COMMAND(&snap, 20, "short", 5);
+	T_COMMAND(&snap, 60, "before", 6);
+
+	fake_backend->n = 3;
+	procs[1].cmdline_error = EACCES;
+	frame(20, &snap);
+	T_EQ(snap.n, 3);
+	T_EQ(find_proc(snap.procs, snap.n, 10), SIZE_MAX);
+	T_EQ(entry(&snap, 20)->selected, 1);
+	T_COMMAND(&snap, 20, "", 0);
+	T_COMMAND(&snap, 60, "before", 6);
+	snapshot_free(&snap);
+}
+
+static void test_collect_keeps_other_snapshot_intact(void)
+{
+	fake_proc_t procs[6];
+	fake_proc_t *many = calloc(300, sizeof(*many));
+	proc_t *copy = calloc(300, sizeof(*copy));
+	snapshot_t a = { 0 };
+	snapshot_t b = { 0 };
+
+	T_CHECK(many && copy);
+	for (size_t i = 0; i < 300; i++) {
+		many[i].proc.pid = (pid_t)(i + 1);
+	}
+
+	serve_commands(procs);
+	T_OK(collect(fake_backend, 10, NULL, &a));
+	const proc_t *table = a.procs;
+
+	serve(many, 300);
+	T_OK(collect(fake_backend, 1, NULL, &b));
+	T_EQ(b.n, 300);
+	const proc_t *other = b.procs;
+	memcpy(copy, b.procs, 300 * sizeof(*copy));
+
+	serve_commands(procs);
+	T_OK(collect(fake_backend, 10, NULL, &a));
+	T_EQ(a.n, 6);
+	T_CHECK(a.procs == table);
+	T_EQ(b.n, 300);
+	T_CHECK(b.procs == other);
+	T_MEMEQ(b.procs, copy, 300 * sizeof(*copy));
+	snapshot_free(&a);
+	snapshot_free(&b);
+	free(copy);
+	free(many);
+}
+
 void collect_suite(void)
 {
 	T_RUN(test_collect_name_basename);
@@ -166,4 +503,15 @@ void collect_suite(void)
 	T_RUN(test_collect_name_whole_basename);
 	T_RUN(test_collect_name_unmatched);
 	T_RUN(test_collect_name_empty_arguments);
+	T_RUN(test_collect_root_and_descendants);
+	T_RUN(test_collect_without_match_keeps_table);
+	T_RUN(test_collect_filter_skips_self);
+	T_RUN(test_collect_filter_ignores_unreadable_and_empty);
+	T_RUN(test_collect_reports_backend_errors);
+	T_RUN(test_read_commands_selected_only);
+	T_RUN(test_read_commands_fresh_across_frames);
+	T_RUN(test_read_commands_highlight);
+	T_RUN(test_read_commands_errors);
+	T_RUN(test_collect_reuse_drops_stale_processes);
+	T_RUN(test_collect_keeps_other_snapshot_intact);
 }
