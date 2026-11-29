@@ -37,7 +37,13 @@ static int buff_read_file(const char *path, buff_t *buff)
 	buff->len = 0;
 
 	for (;;) {
-		buff_reserve(buff, buff->len + 2); /* one byte and the NUL */
+		/* one byte and the NUL */
+		int rv = buff_reserve(buff, buff->len + 2);
+		if (rv != 0) {
+			close(fd);
+			return rv;
+		}
+
 		count = read(fd, buff->data + buff->len,
 			     buff->cap - buff->len - 1);
 		if (count <= 0) {
@@ -132,7 +138,12 @@ int proc_scan_open(proc_scan_t **out)
 		return errno;
 	}
 
-	proc_scan_t *scan = xrealloc(NULL, sizeof(*scan));
+	proc_scan_t *scan = malloc(sizeof(*scan));
+	if (!scan) {
+		closedir(dir);
+		return ENOMEM;
+	}
+
 	*scan = (proc_scan_t){
 		.dir = dir,
 		.ns_per_tick = 1000000000 / (uint64_t)ticks,

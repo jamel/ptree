@@ -50,7 +50,11 @@ int main(int argc, char **argv)
 		memcpy(raw + sizeof(int), cases[i].bytes, cases[i].bytes_len);
 
 		/* A NUL just past the buffer catches a parser that reads it. */
-		char *data = xrealloc(NULL, cases[i].len + 1);
+		char *data = malloc(cases[i].len + 1);
+		if (!data) {
+			return 1;
+		}
+
 		memcpy(data, raw, cases[i].len);
 		data[cases[i].len] = '\0';
 

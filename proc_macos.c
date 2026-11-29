@@ -92,7 +92,13 @@ static int read_procs(struct kinfo_proc **out, size_t *n)
 		}
 
 		len += len / 8 + sizeof(*procs);
-		procs = xrealloc(procs, len);
+		struct kinfo_proc *grown = realloc(procs, len);
+		if (!grown) {
+			rv = ENOMEM;
+			break;
+		}
+
+		procs = grown;
 		if (sysctl(mib, 3, procs, &len, NULL, 0) == 0) {
 			*out = procs;
 			*n = len / sizeof(*procs);
@@ -172,7 +178,12 @@ int proc_scan_open(proc_scan_t **out)
 		return rv;
 	}
 
-	proc_scan_t *scan = xrealloc(NULL, sizeof(*scan));
+	proc_scan_t *scan = malloc(sizeof(*scan));
+	if (!scan) {
+		free(procs);
+		return ENOMEM;
+	}
+
 	*scan = (proc_scan_t){
 		.procs = procs,
 		.n = n,
@@ -252,7 +263,11 @@ int proc_read_cmdline(pid_t pid, buff_t *buff)
 
 	int mib[] = { CTL_KERN, KERN_PROCARGS2, pid };
 	size_t len = argmax;
-	buff_reserve(buff, argmax + 1);
+	int rv = buff_reserve(buff, argmax + 1);
+	if (rv != 0) {
+		return rv;
+	}
+
 	if (sysctl(mib, 3, buff->data, &len, NULL, 0) != 0) {
 		return errno;
 	}

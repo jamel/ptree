@@ -44,11 +44,11 @@ class SnapshotTests(unittest.TestCase):
                          "     40   0.0     0 []\n")
 
     def test_out_of_memory_stops_with_status_one(self):
-        """Report an allocation failure and exit with status 1"""
+        """Report an allocation failure by its code and exit with status 1"""
         result = subprocess.run([self.binary, "oom"], capture_output=True, timeout=3)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, b"")
-        self.assertEqual(result.stderr, b"ptree: out of memory\n")
+        self.assertEqual(result.stderr, b"collect_procs: Cannot allocate memory\n")
 
     def test_backend_errors_report_the_returned_code(self):
         """Report a failed backend call by the code it returned, with status 1"""

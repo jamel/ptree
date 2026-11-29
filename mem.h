@@ -8,7 +8,7 @@ typedef struct {
 	size_t len, cap;
 } buff_t;
 
-/* Running out of memory prints an error and exits. */
-void *xrealloc(void *data, size_t size);
-void buff_reserve(buff_t *buff, size_t size);
+/* Make room for at least size bytes: 0, or ENOMEM with buff unchanged. */
+int buff_reserve(buff_t *buff, size_t size);
+/* Free data and zero the buffer. */
 void buff_free(buff_t *buff);

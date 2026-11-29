@@ -202,18 +202,16 @@ static int collect_procs(snapshot_t *out, pid_t root, const regex_t *filter,
 	pid_t self = getpid();
 
 	for (;;) {
-		buff_reserve(&table, (n + 1) * sizeof(proc_t));
-		proc_t *proc = (proc_t *)table.data + n;
-		*proc = (proc_t){ 0 };
-		rv = proc_scan_next(scan, proc, buff);
-		if (rv == ENOENT) {
+		rv = buff_reserve(&table, (n + 1) * sizeof(proc_t));
+		if (rv != 0) {
 			break;
 		}
 
+		proc_t *proc = (proc_t *)table.data + n;
+		*proc = (proc_t){ 0 };
+		rv = proc_scan_next(scan, proc, buff);
 		if (rv != 0) {
-			proc_scan_close(scan);
-			buff_free(&table);
-			return rv;
+			break;
 		}
 
 		if (filter) {
@@ -228,6 +226,11 @@ static int collect_procs(snapshot_t *out, pid_t root, const regex_t *filter,
 		n++;
 	}
 	proc_scan_close(scan);
+
+	if (rv != ENOENT) {
+		buff_free(&table);
+		return rv;
+	}
 
 	sort_procs((proc_t *)table.data, n);
 	out->procs = (proc_t *)table.data;
@@ -388,7 +391,10 @@ static int print_forest(FILE *out, const cli_opts_t *inputs,
 				   1e9;
 	}
 
-	size_t *ancestors = xrealloc(NULL, current->n * sizeof(*ancestors));
+	size_t *ancestors = malloc(current->n * sizeof(*ancestors));
+	if (!ancestors) {
+		return ENOMEM;
+	}
 
 	const char *reset = color ? "\033[0m" : "";
 	fprintf(out, "%s%*s %*s %*s %s%s\n", color ? "\033[1m" : "",
@@ -476,7 +482,10 @@ static int print_trees(FILE *out, const cli_opts_t *inputs, snapshot_t *current,
 	proc_t *procs = current->procs;
 	size_t n = current->n;
 	int tree = inputs->format == FORMAT_TREE;
-	size_t *queue = xrealloc(NULL, n * sizeof(*queue));
+	size_t *queue = malloc(n * sizeof(*queue));
+	if (!queue) {
+		return ENOMEM;
+	}
 
 	/* Queue every process in output order, then link back to front so that
      * each child list follows the same order. */
