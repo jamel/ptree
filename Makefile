@@ -1,6 +1,6 @@
 CC ?= cc
 CLANG_FORMAT ?= clang-format
-CFLAGS ?= -std=c99 -Wall -Wextra -Wpedantic -O2
+CFLAGS ?= -std=c11 -Wall -Wextra -Wpedantic -O2
 LDFLAGS ?=
 LDLIBS ?=
 OS ?= $(shell uname -s)

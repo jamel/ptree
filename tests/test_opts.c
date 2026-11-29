@@ -1,5 +1,3 @@
-#define _POSIX_C_SOURCE 200809L
-
 #include "opts.h"
 #include "suites.h"
 #include "test.h"

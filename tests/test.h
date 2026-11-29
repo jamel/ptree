@@ -44,28 +44,23 @@ void t_end(const char *name);
 	} while (0)
 
 /* Print where and why a check failed, then abort. */
-__attribute__((noreturn)) void t_fail(const char *file, int line,
-				      const char *fmt, ...)
+_Noreturn void t_fail(const char *file, int line, const char *fmt, ...)
 	__attribute__((format(printf, 3, 4)));
 /* Report a failed T_EQ or T_NE. */
-__attribute__((noreturn)) void t_fail_eq(const char *file, int line,
-					 const char *op, const char *as,
-					 const char *bs, uint64_t a,
-					 uint64_t b);
+_Noreturn void t_fail_eq(const char *file, int line, const char *op,
+			 const char *as, const char *bs, uint64_t a,
+			 uint64_t b);
 /* Report a failed T_OK (cs is NULL) or T_ERR. */
-__attribute__((noreturn)) void t_fail_err(const char *file, int line,
-					  const char *es, const char *cs,
-					  int got, int want);
+_Noreturn void t_fail_err(const char *file, int line, const char *es,
+			  const char *cs, int got, int want);
 /* Report a failed T_MEMEQ with the first differing byte. */
-__attribute__((noreturn)) void t_fail_mem(const char *file, int line,
-					  const char *as, const char *bs,
-					  const void *a, const void *b,
-					  size_t n);
+_Noreturn void t_fail_mem(const char *file, int line, const char *as,
+			  const char *bs, const void *a, const void *b,
+			  size_t n);
 /* Report a failed T_NEAR. */
-__attribute__((noreturn)) void t_fail_near(const char *file, int line,
-					   const char *as, const char *bs,
-					   double a, double b,
-					   double tolerance);
+_Noreturn void t_fail_near(const char *file, int line, const char *as,
+			   const char *bs, double a, double b,
+			   double tolerance);
 
 #define T_FAIL(...) t_fail(__FILE__, __LINE__, __VA_ARGS__)
 

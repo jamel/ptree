@@ -80,7 +80,7 @@ static void t_where(const char *file, int line)
 	}
 }
 
-__attribute__((noreturn)) static void t_abort(void)
+static _Noreturn void t_abort(void)
 {
 	fflush(stderr);
 	abort();

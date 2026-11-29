@@ -31,7 +31,7 @@ def main():
         parser.error("sizes must not exceed 1000000")
     root = Path(__file__).resolve().parent.parent
     compiler = shlex.split(os.environ.get("CC", "cc"))
-    flags = shlex.split(os.environ.get("CFLAGS", "-std=c99 -Wall -Wextra -Wpedantic -O2"))
+    flags = shlex.split(os.environ.get("CFLAGS", "-std=c11 -Wall -Wextra -Wpedantic -O2"))
     backend = os.environ.get("BACKEND", {"Linux": "proc_linux.c",
                                          "Darwin": "proc_macos.c"}[platform.system()])
     print(f"# {platform.platform()}; build: {shlex.join(compiler + flags)}; "
