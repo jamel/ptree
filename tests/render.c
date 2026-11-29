@@ -28,14 +28,21 @@ int main(int argc, char **argv)
 		.n = 1,
 		.sampled_at = { .tv_sec = 101 },
 	};
-	buff_t buff = { 0 };
-	cli_opts_t inputs = { .format = FORMAT_TREE, .color = 1 };
-	if (read_system(&inputs, &buff) != 0) {
+	proc_backend_t *backend;
+	proc_system_t sys;
+	int rv = proc_backend_open(&backend, &sys);
+	if (rv != 0) {
 		return 2;
 	}
 
-	int result = print_trees(stdout, &inputs, &current, &previous, &buff);
+	buff_t buff = { 0 };
+	cli_opts_t inputs = { .format = FORMAT_TREE, .color = 1 };
+	read_system(&sys, &inputs);
+
+	int result = print_trees(backend, stdout, &inputs, &current, &previous,
+				 &buff);
 	buff_free(&buff);
+	proc_backend_close(backend);
 
 	return result;
 }

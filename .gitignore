@@ -3,9 +3,8 @@ ptree
 .ptree-commit
 __pycache__/
 tests/utest
+tests/utest-os
 tests/snapshot
 tests/render
 tests/sleep
 tests/a-very-long-sleeper-name
-tests/macos
-tests/linux

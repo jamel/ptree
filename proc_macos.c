@@ -18,13 +18,15 @@
 #include <unistd.h>
 
 #include "proc.h"
+#include "proc_macos.h"
 
-struct proc_scan {
-	struct kinfo_proc *procs;
+struct proc_backend {
+	buff_t procs; /* the kinfo_proc array of the current scan */
 	size_t n;
 	size_t next;
 	uint64_t boot_ns;
 	uint64_t tick_hz; /* CPU times count Mach ticks at this rate */
+	size_t argmax; /* 0 until a command line read reads it */
 };
 
 static uint64_t timeval_ns(struct timeval tv)
@@ -78,49 +80,37 @@ static uint64_t ticks_ns(uint64_t ticks, uint64_t hz)
  * Read the whole process table. It can grow between the size query and the
  * read, so allocate some slack, and start over if it outgrew that too.
  */
-static int read_procs(struct kinfo_proc **out, size_t *n)
+static int read_procs(buff_t *table, size_t *n)
 {
 	int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
-	struct kinfo_proc *procs = NULL;
-	size_t len;
-	int rv;
 
-	do {
+	for (;;) {
+		size_t len;
 		if (sysctl(mib, 3, NULL, &len, NULL, 0) != 0) {
-			rv = errno;
-			break;
+			return errno;
 		}
 
-		len += len / 8 + sizeof(*procs);
-		struct kinfo_proc *grown = realloc(procs, len);
-		if (!grown) {
-			rv = ENOMEM;
-			break;
+		/* An ENOMEM here is real, unlike sysctl's "buffer too small". */
+		int rv = buff_reserve(table, len + len / 8 +
+						     sizeof(struct kinfo_proc));
+		if (rv != 0) {
+			return rv;
 		}
 
-		procs = grown;
-		if (sysctl(mib, 3, procs, &len, NULL, 0) == 0) {
-			*out = procs;
-			*n = len / sizeof(*procs);
+		len = table->cap;
+		if (sysctl(mib, 3, table->data, &len, NULL, 0) == 0) {
+			*n = len / sizeof(struct kinfo_proc);
 			return 0;
 		}
 
 		rv = errno;
-	} while (rv == ENOMEM);
-
-	free(procs);
-
-	return rv;
+		if (rv != ENOMEM) {
+			return rv;
+		}
+	}
 }
 
-/*
- * Rewrite a KERN_PROCARGS2 buffer in place so that it starts with the
- * arguments, NUL-separated with no trailing NUL, and return their length, with
- * '\0' written there. The buffer holds argc, the executable path, NUL padding,
- * argc NUL-terminated arguments, then the environment, but it may end anywhere.
- * data has room for len + 1 bytes.
- */
-static size_t procargs_args(char *data, size_t len)
+size_t procargs_args(char *data, size_t len)
 {
 	const char *end = data + len;
 	const char *args = NULL;
@@ -157,56 +147,70 @@ static size_t procargs_args(char *data, size_t len)
 	return n;
 }
 
-int proc_scan_open(proc_scan_t **out)
+int proc_backend_open(proc_backend_t **out, proc_system_t *sys)
 {
-	uint64_t boot_ns;
-	int rv = boot_time_ns(&boot_ns);
-	if (rv != 0) {
-		return rv;
+	long ncores = sysconf(_SC_NPROCESSORS_ONLN);
+	if (ncores <= 0) {
+		return EIO;
 	}
 
 	uint64_t hz;
-	rv = tick_hz(&hz);
+	int rv = tick_hz(&hz);
 	if (rv != 0) {
 		return rv;
 	}
 
-	struct kinfo_proc *procs;
-	size_t n;
-	rv = read_procs(&procs, &n);
-	if (rv != 0) {
-		return rv;
-	}
-
-	proc_scan_t *scan = malloc(sizeof(*scan));
-	if (!scan) {
-		free(procs);
+	proc_backend_t *backend = calloc(1, sizeof(*backend));
+	if (!backend) {
 		return ENOMEM;
 	}
 
-	*scan = (proc_scan_t){
-		.procs = procs,
-		.n = n,
-		.boot_ns = boot_ns,
-		.tick_hz = hz,
+	backend->tick_hz = hz;
+	/* XNU's PID_MAX is 99999, and no sysctl exposes it. */
+	*sys = (proc_system_t){
+		.ncores = ncores,
+		.pid_min = 0, /* kernel_task */
+		.pid_max = 100000,
+		.name_max = MAXCOMLEN,
 	};
-	*out = scan;
+	*out = backend;
 
 	return 0;
 }
 
-int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
+void proc_backend_close(proc_backend_t *backend)
 {
-	(void)buff;
+	buff_free(&backend->procs);
+	free(backend);
+}
 
-	while (scan->next < scan->n) {
-		const struct kinfo_proc *kp = &scan->procs[scan->next++];
+int proc_scan_start(proc_backend_t *backend)
+{
+	backend->n = 0;
+	backend->next = 0;
+
+	int rv = boot_time_ns(&backend->boot_ns);
+	if (rv != 0) {
+		return rv;
+	}
+
+	return read_procs(&backend->procs, &backend->n);
+}
+
+int proc_scan_next(proc_backend_t *backend, proc_t *proc)
+{
+	const struct kinfo_proc *procs =
+		(const struct kinfo_proc *)backend->procs.data;
+
+	while (backend->next < backend->n) {
+		const struct kinfo_proc *kp = &procs[backend->next++];
 		uint64_t start_ns = timeval_ns(kp->kp_proc.p_starttime);
 
 		proc->pid = kp->kp_proc.p_pid;
 		proc->ppid = kp->kp_eproc.e_ppid;
-		proc->start_ns =
-			start_ns > scan->boot_ns ? start_ns - scan->boot_ns : 0;
+		proc->start_ns = start_ns > backend->boot_ns ?
+					 start_ns - backend->boot_ns :
+					 0;
 		snprintf(proc->comm, sizeof(proc->comm), "%.*s",
 			 (int)sizeof(kp->kp_proc.p_comm), kp->kp_proc.p_comm);
 
@@ -221,9 +225,9 @@ int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 					 sizeof(ti));
 		if (count == (int)sizeof(ti)) {
 			proc->utime_ns =
-				ticks_ns(ti.pti_total_user, scan->tick_hz);
+				ticks_ns(ti.pti_total_user, backend->tick_hz);
 			proc->stime_ns =
-				ticks_ns(ti.pti_total_system, scan->tick_hz);
+				ticks_ns(ti.pti_total_system, backend->tick_hz);
 			proc->rss_bytes = ti.pti_resident_size;
 		} else if (count <= 0 && errno == ESRCH) {
 			continue;
@@ -237,49 +241,54 @@ int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
 	return ENOENT;
 }
 
-void proc_scan_close(proc_scan_t *scan)
+static int read_argmax(size_t *argmax)
 {
-	free(scan->procs);
-	free(scan);
-}
-
-int proc_read_cmdline(pid_t pid, buff_t *buff)
-{
-	static size_t argmax;
-	if (!argmax) {
-		int mib[] = { CTL_KERN, KERN_ARGMAX };
-		int value;
-		size_t len = sizeof(value);
-		if (sysctl(mib, 2, &value, &len, NULL, 0) != 0) {
-			return errno;
-		}
-
-		if (value <= 0) {
-			return EIO;
-		}
-
-		argmax = (size_t)value;
-	}
-
-	int mib[] = { CTL_KERN, KERN_PROCARGS2, pid };
-	size_t len = argmax;
-	int rv = buff_reserve(buff, argmax + 1);
-	if (rv != 0) {
-		return rv;
-	}
-
-	if (sysctl(mib, 3, buff->data, &len, NULL, 0) != 0) {
+	int mib[] = { CTL_KERN, KERN_ARGMAX };
+	int value;
+	size_t len = sizeof(value);
+	if (sysctl(mib, 2, &value, &len, NULL, 0) != 0) {
 		return errno;
 	}
 
-	buff->len = procargs_args(buff->data, len);
+	if (value <= 0) {
+		return EIO;
+	}
+
+	*argmax = (size_t)value;
 
 	return 0;
 }
 
-int proc_uptime(double *seconds, buff_t *buff)
+/* A failed KERN_ARGMAX read costs only command lines, and is retried. */
+int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out)
 {
-	(void)buff;
+	if (!backend->argmax) {
+		int rv = read_argmax(&backend->argmax);
+		if (rv != 0) {
+			return rv;
+		}
+	}
+
+	int rv = buff_reserve(out, out->len + backend->argmax + 1);
+	if (rv != 0) {
+		return rv;
+	}
+
+	int mib[] = { CTL_KERN, KERN_PROCARGS2, pid };
+	char *data = out->data + out->len;
+	size_t len = backend->argmax;
+	if (sysctl(mib, 3, data, &len, NULL, 0) != 0) {
+		return errno;
+	}
+
+	out->len += procargs_args(data, len);
+
+	return 0;
+}
+
+int proc_uptime(proc_backend_t *backend, double *seconds)
+{
+	(void)backend;
 
 	uint64_t boot_ns;
 	int rv = boot_time_ns(&boot_ns);
@@ -295,26 +304,6 @@ int proc_uptime(double *seconds, buff_t *buff)
 	uint64_t now_ns =
 		(uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
 	*seconds = now_ns > boot_ns ? (double)(now_ns - boot_ns) / 1e9 : 0;
-
-	return 0;
-}
-
-int proc_read_system(proc_system_t *sys, buff_t *buff)
-{
-	(void)buff;
-
-	long ncores = sysconf(_SC_NPROCESSORS_ONLN);
-	if (ncores <= 0) {
-		return EIO;
-	}
-
-	/* XNU's PID_MAX is 99999, and no sysctl exposes it. */
-	*sys = (proc_system_t){
-		.ncores = ncores,
-		.pid_min = 0, /* kernel_task */
-		.pid_max = 100000,
-		.name_max = MAXCOMLEN,
-	};
 
 	return 0;
 }

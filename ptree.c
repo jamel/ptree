@@ -37,10 +37,12 @@
 
 /* Read a command line into buff with its arguments joined by spaces, leaving
  * its length in buff->len. */
-static int read_cmdline(pid_t pid, buff_t *buff, const char *comm,
-			size_t name_max, command_name_t *name)
+static int read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *buff,
+			const char *comm, size_t name_max, command_name_t *name)
 {
-	int rv = proc_read_cmdline(pid, buff);
+	buff->len = 0;
+
+	int rv = proc_read_cmdline(backend, pid, buff);
 	if (rv != 0) {
 		return rv;
 	}
@@ -60,9 +62,10 @@ static int read_cmdline(pid_t pid, buff_t *buff, const char *comm,
 }
 
 /* Unreadable and empty command lines never match. */
-static int matches_filter(pid_t pid, const regex_t *filter, buff_t *buff)
+static int matches_filter(proc_backend_t *backend, pid_t pid,
+			  const regex_t *filter, buff_t *buff)
 {
-	int rv = read_cmdline(pid, buff, NULL, 0, NULL);
+	int rv = read_cmdline(backend, pid, buff, NULL, 0, NULL);
 	if (rv != 0 || !*buff->data) {
 		return 0;
 	}
@@ -72,11 +75,10 @@ static int matches_filter(pid_t pid, const regex_t *filter, buff_t *buff)
 
 /* Scan the processes into a table sorted by PID, selecting the root or filter
  * matches. */
-static int collect_procs(snapshot_t *out, pid_t root, const regex_t *filter,
-			 buff_t *buff)
+static int collect_procs(proc_backend_t *backend, snapshot_t *out, pid_t root,
+			 const regex_t *filter, buff_t *buff)
 {
-	proc_scan_t *scan;
-	int rv = proc_scan_open(&scan);
+	int rv = proc_scan_start(backend);
 	if (rv != 0) {
 		return rv;
 	}
@@ -93,23 +95,22 @@ static int collect_procs(snapshot_t *out, pid_t root, const regex_t *filter,
 
 		proc_t *proc = (proc_t *)table.data + n;
 		*proc = (proc_t){ 0 };
-		rv = proc_scan_next(scan, proc, buff);
+		rv = proc_scan_next(backend, proc);
 		if (rv != 0) {
 			break;
 		}
 
 		if (filter) {
 			/* ptree's own arguments contain the pattern. */
-			proc->selected =
-				proc->pid != self &&
-				matches_filter(proc->pid, filter, buff);
+			proc->selected = proc->pid != self &&
+					 matches_filter(backend, proc->pid,
+							filter, buff);
 		} else {
 			proc->selected = proc->pid == root;
 		}
 		matched += (size_t)proc->selected;
 		n++;
 	}
-	proc_scan_close(scan);
 
 	if (rv != ENOENT) {
 		buff_free(&table);
@@ -164,15 +165,16 @@ static void print_command(FILE *out, const char *command, size_t n,
 }
 
 /* Render the tree under each root. print_trees has linked every child list. */
-static int print_forest(FILE *out, const cli_opts_t *opts,
-			const snapshot_t *current, const snapshot_t *previous,
-			const size_t *roots, size_t nroots, buff_t *buff)
+static int print_forest(proc_backend_t *backend, FILE *out,
+			const cli_opts_t *opts, const snapshot_t *current,
+			const snapshot_t *previous, const size_t *roots,
+			size_t nroots, buff_t *buff)
 {
 	const proc_t *procs = current->procs;
 	int color = opts->color;
 	double uptime;
 
-	int rv = proc_uptime(&uptime, buff);
+	int rv = proc_uptime(backend, &uptime);
 	if (rv != 0) {
 		return rv;
 	}
@@ -200,8 +202,8 @@ static int print_forest(FILE *out, const cli_opts_t *opts,
 	for (size_t cur = nroots ? roots[0] : SIZE_MAX; cur != SIZE_MAX;) {
 		const proc_t *proc = &procs[cur];
 		command_name_t name = { 0 };
-		rv = read_cmdline(proc->pid, buff, proc->comm, opts->name_max,
-				  color ? &name : NULL);
+		rv = read_cmdline(backend, proc->pid, buff, proc->comm,
+				  opts->name_max, color ? &name : NULL);
 		int readable = (rv == 0);
 		fprintf(out, "%s%*d%s ", color ? "\033[36m" : "",
 			opts->pid_width, (int)proc->pid, reset);
@@ -271,7 +273,8 @@ static int print_forest(FILE *out, const cli_opts_t *opts,
  * descendant once. Lists keep scan order; tree siblings are in PID order.
  * The table must be sorted by sort_procs, as collect_procs returns it.
  */
-static int print_trees(FILE *out, const cli_opts_t *opts, snapshot_t *current,
+static int print_trees(proc_backend_t *backend, FILE *out,
+		       const cli_opts_t *opts, snapshot_t *current,
 		       const snapshot_t *previous, buff_t *buff)
 {
 	proc_t *procs = current->procs;
@@ -334,8 +337,8 @@ static int print_trees(FILE *out, const cli_opts_t *opts, snapshot_t *current,
 				queue[nroots++] = queue[i];
 			}
 		}
-		result = print_forest(out, opts, current, previous, queue,
-				      nroots, buff);
+		result = print_forest(backend, out, opts, current, previous,
+				      queue, nroots, buff);
 	} else {
 		char separator = opts->format == FORMAT_COMMA ? ',' : '\n';
 		for (size_t i = 0; i < tail; i++) {
@@ -356,11 +359,11 @@ static void report(const char *what, int rv)
 	fprintf(stderr, "%s: %s\n", what, strerror(rv));
 }
 
-static int print_snapshot(const cli_opts_t *opts, FILE *out,
-			  snapshot_t *previous, buff_t *buff)
+static int print_snapshot(proc_backend_t *backend, const cli_opts_t *opts,
+			  FILE *out, snapshot_t *previous, buff_t *buff)
 {
 	snapshot_t current = { 0 };
-	int rv = collect_procs(&current, opts->root,
+	int rv = collect_procs(backend, &current, opts->root,
 			       opts->use_filter ? &opts->filter : NULL, buff);
 	if (rv != 0) {
 		report("collect_procs", rv);
@@ -381,7 +384,7 @@ static int print_snapshot(const cli_opts_t *opts, FILE *out,
 		}
 		result = opts->watch ? 0 : 1;
 	} else {
-		rv = print_trees(out, opts, &current, previous, buff);
+		rv = print_trees(backend, out, opts, &current, previous, buff);
 		if (rv != 0) {
 			report("print_trees", rv);
 			result = 1;
@@ -472,11 +475,12 @@ static void redraw(const char *frame, int color, locale_t display_locale)
 	}
 }
 
-static int refresh(const cli_opts_t *opts, int terminal, snapshot_t *previous,
-		   locale_t display_locale, buff_t *buff)
+static int refresh(proc_backend_t *backend, const cli_opts_t *opts,
+		   int terminal, snapshot_t *previous, locale_t display_locale,
+		   buff_t *buff)
 {
 	if (!terminal) {
-		return print_snapshot(opts, stdout, previous, buff);
+		return print_snapshot(backend, opts, stdout, previous, buff);
 	}
 
 	char *frame = NULL;
@@ -487,7 +491,7 @@ static int refresh(const cli_opts_t *opts, int terminal, snapshot_t *previous,
 		return 1;
 	}
 
-	int result = print_snapshot(opts, out, previous, buff);
+	int result = print_snapshot(backend, opts, out, previous, buff);
 	if (fclose(out) != 0) {
 		perror("fclose");
 		result = 1;
@@ -502,27 +506,18 @@ static int refresh(const cli_opts_t *opts, int terminal, snapshot_t *previous,
 	return result;
 }
 
-/* Read the system values that tree output uses for the whole run. */
-static int read_system(cli_opts_t *opts, buff_t *buff)
+/* Keep the system values that tree output uses for the whole run. */
+static void read_system(const proc_system_t *sys, cli_opts_t *opts)
 {
-	proc_system_t sys;
-
-	int rv = proc_read_system(&sys, buff);
-	if (rv != 0) {
-		return rv;
-	}
-
-	opts->pid_min = sys.pid_min;
-	opts->pid_width = snprintf(NULL, 0, "%d", sys.pid_max - 1);
+	opts->pid_min = sys->pid_min;
+	opts->pid_width = snprintf(NULL, 0, "%d", sys->pid_max - 1);
 	if (opts->pid_width < 3) {
 		opts->pid_width = 3;
 	}
 
-	opts->cpu_width = snprintf(NULL, 0, "%.1f", sys.ncores * 100.0);
+	opts->cpu_width = snprintf(NULL, 0, "%.1f", sys->ncores * 100.0);
 	opts->mem_width = (int)strlen("1023K"); /* widest below 1024T */
-	opts->name_max = sys.name_max;
-
-	return 0;
+	opts->name_max = sys->name_max;
 }
 
 int main(int argc, char **argv)
@@ -556,22 +551,27 @@ int main(int argc, char **argv)
 		display_locale = newlocale(LC_CTYPE_MASK, "", (locale_t)0);
 	}
 
-	/* scratch buffer for every backend read, reused across frames */
+	/* scratch buffer for command lines, reused across frames */
 	buff_t buff = { 0 };
 	snapshot_t previous = { 0 };
+	proc_backend_t *backend = NULL;
+	proc_system_t sys;
 	int result = 0;
 
-	int rv = read_system(&opts, &buff);
+	int rv = proc_backend_open(&backend, &sys);
 	if (rv != 0) {
-		report("read_system", rv);
+		report("proc_backend_open", rv);
 		result = 1;
-	} else if (!opts.use_filter && opts.root < opts.pid_min) {
-		fprintf(stderr, "invalid pid: %s\n", opts.root_arg);
-		result = 2;
+	} else {
+		read_system(&sys, &opts);
+		if (!opts.use_filter && opts.root < opts.pid_min) {
+			fprintf(stderr, "invalid pid: %s\n", opts.root_arg);
+			result = 2;
+		}
 	}
 
 	while (result == 0) {
-		result = refresh(&opts, opts.watch && terminal,
+		result = refresh(backend, &opts, opts.watch && terminal,
 				 opts.watch && opts.format == FORMAT_TREE ?
 					 &previous :
 					 NULL,
@@ -598,6 +598,10 @@ int main(int argc, char **argv)
 
 	free(previous.procs);
 	buff_free(&buff);
+
+	if (backend) {
+		proc_backend_close(backend);
+	}
 
 	if (display_locale) {
 		freelocale(display_locale);

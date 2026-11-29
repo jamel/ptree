@@ -5,35 +5,14 @@ import subprocess
 import sys
 import unittest
 
-from test_watch import PYTHON, TESTS
+from test_watch import PYTHON
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS backend")
 class MacosTests(unittest.TestCase):
-    def procargs(self, case):
-        result = subprocess.run([str(TESTS / "macos"), case], capture_output=True,
-                                text=True, timeout=3)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        return result.stdout
-
     def run_ptree(self, *args):
         return subprocess.run(["./ptree", *args], capture_output=True, text=True,
                               timeout=3, env={**os.environ, "NO_COLOR": "1"})
-
-    def test_procargs_keep_only_arguments(self):
-        """Keep only the arguments of a KERN_PROCARGS2 buffer"""
-        self.assertEqual(self.procargs("normal"), "a|b c\n")
-
-    def test_procargs_without_arguments_is_empty(self):
-        """Read an empty command line when argc is 0"""
-        self.assertEqual(self.procargs("argc-zero"), "\n")
-
-    def test_procargs_stop_at_buffer_end(self):
-        """Never read past the end of a KERN_PROCARGS2 buffer"""
-        for case, expected in (("short-argc", "a|b"), ("unterminated", "a"),
-                               ("no-exec-nul", ""), ("tiny", "")):
-            with self.subTest(case=case):
-                self.assertEqual(self.procargs(case), expected + "\n")
 
     @unittest.skipIf(os.geteuid() == 0, "root reads every process")
     def test_other_users_processes_show_dashes(self):

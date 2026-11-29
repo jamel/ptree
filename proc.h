@@ -1,7 +1,7 @@
 /*
  * The interface between ptree.c and an OS backend (proc_linux.c or
- * proc_macos.c), with the process types both sides share. Functions that can
- * fail return 0 or a positive errno.
+ * proc_macos.c), with the process types both sides share. Each program links
+ * one backend. Functions that can fail return 0 or a positive errno.
  */
 
 #pragma once
@@ -39,10 +39,16 @@ typedef struct {
 	size_t end;
 } command_name_t;
 
-typedef struct proc_scan proc_scan_t; /* defined by each backend */
+typedef struct proc_backend proc_backend_t; /* defined by each backend */
 
-/* Start a scan of every process into *out. */
-int proc_scan_open(proc_scan_t **out);
+/* Open the backend for the run and read the system values into *sys. */
+int proc_backend_open(proc_backend_t **out, proc_system_t *sys);
+
+/* Release what proc_backend_open allocated. */
+void proc_backend_close(proc_backend_t *backend);
+
+/* Start a scan of every process, rewinding any earlier one. */
+int proc_scan_start(proc_backend_t *backend);
 
 /*
  * Fill *proc with the next process: returns 0 when filled, ENOENT at the end,
@@ -50,19 +56,14 @@ int proc_scan_open(proc_scan_t **out);
  * fills pid, ppid, comm, the usage fields, and usage_hidden. It skips
  * processes that vanish, and ones whose pid, ppid, and comm it may not read.
  */
-int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff);
-
-void proc_scan_close(proc_scan_t *scan);
+int proc_scan_next(proc_backend_t *backend, proc_t *proc);
 
 /*
- * Read a raw command line: returns 0, or why it can't be read. A readable one
- * leaves the arguments NUL-separated in data[0..len), with no trailing NUL,
- * and data[len] == '\0'.
+ * Append a raw command line to out: on success out->len grows by its length,
+ * the arguments NUL-separated with no trailing NUL, and
+ * out->data[out->len] == '\0'. On failure out->len is unchanged.
  */
-int proc_read_cmdline(pid_t pid, buff_t *buff);
+int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out);
 
 /* Seconds since boot, on the same clock as proc_t.start_ns. */
-int proc_uptime(double *seconds, buff_t *buff);
-
-/* Read the core count, the PID range, and the name length limit into *sys. */
-int proc_read_system(proc_system_t *sys, buff_t *buff);
+int proc_uptime(proc_backend_t *backend, double *seconds);

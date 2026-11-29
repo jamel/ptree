@@ -11,8 +11,10 @@ COMMIT_STAMP := .ptree-commit
 
 ifeq ($(OS),Linux)
   BACKEND := proc_linux.c
+  BACKEND_TEST := tests/test_proc_linux.c
 else ifeq ($(OS),Darwin)
   BACKEND := proc_macos.c
+  BACKEND_TEST := tests/test_proc_macos.c
 else
   $(error ptree supports Linux and macOS (Darwin), not "$(OS)")
 endif
@@ -22,7 +24,7 @@ LIB_SRC := mem.c snapshot.c collect.c render.c opts.c
 SRC := ptree.c $(LIB_SRC) $(BACKEND)
 OBJ := $(SRC:.c=.o)
 LIB_OBJ := $(LIB_SRC:.c=.o)
-HEADERS := mem.h proc.h snapshot.h collect.h render.h opts.h
+HEADERS := mem.h proc.h proc_linux.h proc_macos.h snapshot.h collect.h render.h opts.h
 UTEST_SRC := \
 	tests/utest.c \
 	tests/test.c \
@@ -31,18 +33,17 @@ UTEST_SRC := \
 	tests/test_collect.c \
 	tests/test_render.c \
 	tests/test_opts.c
+UTEST_OS_SRC := \
+	tests/utest_os.c \
+	tests/test.c \
+	$(BACKEND_TEST)
 TEST_PROGRAMS := \
 	tests/utest \
+	tests/utest-os \
 	tests/snapshot \
 	tests/render \
 	tests/sleep \
 	tests/a-very-long-sleeper-name
-ifeq ($(OS),Darwin)
-  TEST_PROGRAMS += tests/macos
-endif
-ifeq ($(OS),Linux)
-  TEST_PROGRAMS += tests/linux
-endif
 
 .PHONY: all test bench fmt clean FORCE
 
@@ -50,6 +51,7 @@ all: $(TARGET)
 
 test: $(TARGET) $(TEST_PROGRAMS)
 	tests/utest
+	tests/utest-os
 	python3 tests/run.py discover -s tests -v
 
 bench:
@@ -79,17 +81,14 @@ $(COMMIT_STAMP):
 tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h $(LIB_OBJ) $(HEADERS)
 	$(CC) $(CFLAGS) -I. -o $@ $(UTEST_SRC) $(LIB_OBJ) $(LDLIBS)
 
-tests/snapshot: tests/snapshot.c ptree.c mem.c $(LIB_OBJ) $(HEADERS)
-	$(CC) $(CFLAGS) -I. -o $@ $< $(filter-out mem.o,$(LIB_OBJ))
+tests/utest-os: $(UTEST_OS_SRC) tests/test.h tests/suites.h mem.o $(BACKEND:.c=.o) $(HEADERS)
+	$(CC) $(CFLAGS) -I. -o $@ $(UTEST_OS_SRC) mem.o $(BACKEND:.c=.o) $(LDLIBS)
+
+tests/snapshot: tests/snapshot.c tests/fake_backend.c tests/fake_backend.h ptree.c mem.c $(LIB_OBJ) $(HEADERS)
+	$(CC) $(CFLAGS) -I. -o $@ $< tests/fake_backend.c $(filter-out mem.o,$(LIB_OBJ))
 
 tests/render: tests/render.c ptree.c $(LIB_OBJ) $(HEADERS) $(BACKEND)
 	$(CC) $(CFLAGS) -I. -o $@ $< $(LIB_OBJ) $(BACKEND)
-
-tests/macos: tests/macos.c proc_macos.c ptree.c $(LIB_OBJ) $(HEADERS)
-	$(CC) $(CFLAGS) -I. -o $@ $< $(LIB_OBJ)
-
-tests/linux: tests/linux.c proc_linux.c mem.c mem.h proc.h
-	$(CC) $(CFLAGS) -I. -o $@ $< mem.c
 
 tests/sleep tests/a-very-long-sleeper-name: tests/sleeper.c
 	$(CC) $(CFLAGS) -o $@ $<

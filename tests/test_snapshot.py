@@ -52,18 +52,14 @@ class SnapshotTests(unittest.TestCase):
 
     def test_backend_errors_report_the_returned_code(self):
         """Report a failed backend call by the code it returned, with status 1"""
-        for mode, what in (("error-scan-open", "collect_procs"),
+        for mode, what in (("error-scan-start", "collect_procs"),
                            ("error-scan-next", "collect_procs"),
                            ("error-uptime", "print_trees"),
-                           ("error-system", "read_system")):
+                           ("error-open", "proc_backend_open")):
             with self.subTest(mode=mode):
                 result = subprocess.run([self.binary, mode], capture_output=True, timeout=3)
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
                                  (1, b"", f"{what}: Permission denied\n".encode()))
-
-    def test_system_values_are_read_once_per_run(self):
-        """Read system values once for all the frames of a run"""
-        self.assertEqual(self.run_snapshot("system-once").splitlines()[-1], "system reads: 1")
 
     def test_hidden_usage_renders_dashes(self):
         """Show uncolored dashes for CPU and RSS that cannot be read"""

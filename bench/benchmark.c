@@ -9,18 +9,18 @@
 
 #define SYNTHETIC_PID 100000000
 
-int proc_read_cmdline(pid_t pid, buff_t *buff);
+int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out);
 
 /* Synthetic processes don't exist. Fail their command reads without a
  * syscall, so list, tree, and watch time traversal and rendering instead of
  * failed lookups. */
-int benchmark_read_cmdline(pid_t pid, buff_t *buff)
+int benchmark_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out)
 {
 	if (pid >= SYNTHETIC_PID) {
 		return ENOENT;
 	}
 
-	return proc_read_cmdline(pid, buff);
+	return proc_read_cmdline(backend, pid, out);
 }
 
 static double milliseconds(struct timespec start, struct timespec end)
@@ -75,13 +75,18 @@ int main(int argc, char **argv)
 	buff_t buff = { 0 };
 	strcpy(self.comm, "benchmark");
 
+	proc_backend_t *backend;
+	proc_system_t sys;
+	int rv = proc_backend_open(&backend, &sys);
+	if (rv != 0) {
+		return 1;
+	}
+
 	cli_opts_t inputs = {
 		.format = strcmp(mode, "list") == 0 ? FORMAT_LINES :
 						      FORMAT_TREE,
 	};
-	if (read_system(&inputs, &buff) != 0) {
-		return 1;
-	}
+	read_system(&sys, &inputs);
 
 	int commands = strcmp(mode, "commands") == 0 ||
 		       strcmp(mode, "commands-color") == 0;
@@ -98,7 +103,8 @@ int main(int argc, char **argv)
 		for (size_t i = 0; i < n && result == 0; i++) {
 			command_name_t name;
 			result = read_cmdline(
-				self.pid, &buff, self.comm, inputs.name_max,
+				backend, self.pid, &buff, self.comm,
+				inputs.name_max,
 				strcmp(mode, "commands-color") == 0 ? &name :
 								      NULL);
 		}
@@ -117,7 +123,7 @@ int main(int argc, char **argv)
 		   strcmp(mode, "watch") == 0) {
 		sort_procs(procs, n);
 		result = print_trees(
-			sink, &inputs, &current,
+			backend, sink, &inputs, &current,
 			strcmp(mode, "watch") == 0 ? &previous : NULL, &buff);
 	} else {
 		result = 2;
@@ -135,6 +141,7 @@ int main(int argc, char **argv)
 
 	fclose(sink);
 	buff_free(&buff);
+	proc_backend_close(backend);
 	free(procs);
 	free(old);
 

@@ -1,5 +1,5 @@
 /*
- * ptree.c with a fake backend that serves a synthetic process table, so
+ * ptree.c over the fake backend, serving a synthetic process table, so
  * test_snapshot.py can check traversal, rendering, and CPU history exactly.
  * argv[1] names the case to run.
  */
@@ -10,11 +10,10 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include "fake_backend.h"
+
 static pid_t fixture_getpid(void);
-static int fixture_commands;
-static const char *fixture_failing; /* the backend call that fails */
 static int fixture_oom;
-static int fixture_system_reads;
 static void *fixture_realloc(void *data, size_t size);
 
 #define getpid fixture_getpid
@@ -36,138 +35,64 @@ static pid_t fixture_getpid(void)
 	return 1000000; /* The harness is outside the synthetic process table. */
 }
 
-/* Fail with errno left different, so a report must use the returned code. */
-static int fixture_fail(const char *call)
+static fake_proc_t fixture[6];
+
+static void set_command(pid_t pid, const char *data, size_t length, int error)
 {
-	if (!fixture_failing || strcmp(fixture_failing, call) != 0) {
-		return 0;
+	for (size_t i = 0; i < sizeof(fixture) / sizeof(*fixture); i++) {
+		if (fixture[i].proc.pid != pid) {
+			continue;
+		}
+
+		fixture[i].cmdline = data;
+		fixture[i].cmdline_len = length;
+		fixture[i].cmdline_error = error;
 	}
-
-	errno = EINTR;
-
-	return EACCES;
 }
 
-struct proc_scan {
-	size_t cursor;
-};
-
-int proc_scan_open(proc_scan_t **out)
-{
-	static proc_scan_t scan;
-	int rv = fixture_fail("proc_scan_open");
-	if (rv != 0) {
-		return rv;
-	}
-
-	scan.cursor = 0;
-	*out = &scan;
-
-	return 0;
-}
-
-int proc_scan_next(proc_scan_t *scan, proc_t *proc, buff_t *buff)
+/* The scanned table, in scan order. Only the commands modes can read its
+ * command lines, and 40's never. */
+static void fill_fixture(int commands)
 {
 	static const pid_t pids[] = { 60, 20, 40, 10, 50, 30 };
-	(void)buff;
-	if (scan->cursor == 2) {
-		int rv = fixture_fail("proc_scan_next");
-		if (rv != 0) {
-			return rv;
-		}
-	}
-
-	if (scan->cursor == sizeof(pids) / sizeof(*pids)) {
-		return ENOENT;
-	}
-
-	proc->pid = pids[scan->cursor++];
-	proc->start_ns = 900000000000ULL;
-	proc->utime_ns = (uint64_t)proc->pid * 100000000;
-	proc->rss_bytes = 409600;
-	strcpy(proc->comm, "process");
-
-	return 0;
-}
-
-void proc_scan_close(proc_scan_t *scan)
-{
-	(void)scan;
-}
-
-static int fixture_command(buff_t *buff, const char *data, size_t length)
-{
-	buff_reserve(buff, length + 1);
-	memcpy(buff->data, data, length);
-	buff->data[length] = '\0';
-	buff->len = length;
-
-	return 0;
-}
-
-int proc_read_cmdline(pid_t pid, buff_t *buff)
-{
 	static char long_command[5005];
 	static const char control[] = "line\nbreak";
-	static int changed;
-	if (fixture_commands) {
-		switch (pid) {
-		case 10:
-			memset(long_command, 'x', 5000);
-			memcpy(long_command + 5000, "\0tail", 5);
-			return fixture_command(buff, long_command,
-					       sizeof(long_command));
-		case 20:
-			return fixture_command(buff, "short", 5);
-		case 30:
-			return fixture_command(buff, "", 0);
-		case 40:
-			return EACCES;
-		case 50:
-			return fixture_command(buff, control,
-					       sizeof(control) - 1);
-		case 60:
-			if (changed++) {
-				return fixture_command(buff, "after", 5);
-			}
 
-			return fixture_command(buff, "before", 6);
-		}
+	for (size_t i = 0; i < sizeof(pids) / sizeof(*pids); i++) {
+		fixture[i] = (fake_proc_t){
+			.proc = {
+				.pid = pids[i],
+				.start_ns = 900000000000ULL,
+				.utime_ns = (uint64_t)pids[i] * 100000000,
+				.rss_bytes = 409600,
+			},
+			.cmdline_error = ENOENT,
+		};
+		strcpy(fixture[i].proc.comm, "process");
 	}
 
-	return ENOENT;
-}
-
-int proc_uptime(double *seconds, buff_t *buff)
-{
-	(void)buff;
-	int rv = fixture_fail("proc_uptime");
-	if (rv != 0) {
-		return rv;
+	if (commands) {
+		memset(long_command, 'x', 5000);
+		memcpy(long_command + 5000, "\0tail", 5);
+		set_command(10, long_command, sizeof(long_command), 0);
+		set_command(20, "short", 5, 0);
+		set_command(30, "", 0, 0);
+		set_command(40, NULL, 0, EACCES);
+		set_command(50, control, sizeof(control) - 1, 0);
+		set_command(60, "before", 6, 0);
 	}
 
-	*seconds = 1000.0;
-
-	return 0;
-}
-
-int proc_read_system(proc_system_t *sys, buff_t *buff)
-{
-	(void)buff;
-	fixture_system_reads++;
-	int rv = fixture_fail("proc_read_system");
-	if (rv != 0) {
-		return rv;
-	}
-
-	*sys = (proc_system_t){
-		.ncores = 8,
-		.pid_min = 1,
-		.pid_max = 4194304,
-		.name_max = 15,
+	*fake_backend = (proc_backend_t){
+		.procs = fixture,
+		.n = sizeof(pids) / sizeof(*pids),
+		.sys = {
+			.ncores = 8,
+			.pid_min = 1,
+			.pid_max = 4194304,
+			.name_max = 15,
+		},
+		.uptime = 1000.0,
 	};
-
-	return 0;
 }
 
 static int run(int argc, char **argv, buff_t *buff)
@@ -176,29 +101,35 @@ static int run(int argc, char **argv, buff_t *buff)
 		return 2;
 	}
 
+	int commands = strncmp(argv[1], "commands", 8) == 0;
+	fill_fixture(commands);
+
 	static const struct {
 		const char *mode;
-		const char *call;
+		fake_call_t call;
 		int whole_run; /* through ptree_main rather than print_snapshot */
 	} errors[] = {
-		{ "error-scan-open", "proc_scan_open", 1 },
-		{ "error-scan-next", "proc_scan_next", 0 },
-		{ "error-uptime", "proc_uptime", 0 },
-		{ "error-system", "proc_read_system", 1 },
+		{ "error-scan-start", FAKE_SCAN_START, 1 },
+		{ "error-scan-next", FAKE_SCAN_NEXT, 0 },
+		{ "error-uptime", FAKE_UPTIME, 0 },
+		{ "error-open", FAKE_OPEN, 1 },
 	};
 	for (size_t i = 0; i < sizeof(errors) / sizeof(*errors); i++) {
 		if (strcmp(argv[1], errors[i].mode) != 0) {
 			continue;
 		}
 
-		fixture_failing = errors[i].call;
+		fake_backend->failing = errors[i].call;
+		fake_backend->fail_code = EACCES;
+		fake_backend->fail_at = 2;
 		if (errors[i].whole_run) {
 			char *args[] = { "ptree", "-p", "10", NULL };
 			return ptree_main(3, args);
 		}
 
 		cli_opts_t inputs = { .format = FORMAT_TREE, .root = 10 };
-		return print_snapshot(&inputs, stdout, NULL, buff);
+		return print_snapshot(fake_backend, &inputs, stdout, NULL,
+				      buff);
 	}
 
 	if (strcmp(argv[1], "locale") == 0) {
@@ -247,15 +178,20 @@ static int run(int argc, char **argv, buff_t *buff)
 	cli_opts_t tree = { .format = FORMAT_TREE },
 		   lines = { .format = FORMAT_LINES };
 	cli_opts_t comma = { .format = FORMAT_COMMA };
-	if (read_system(&tree, buff) != 0) {
+	proc_backend_t *backend;
+	proc_system_t sys;
+	int rv = proc_backend_open(&backend, &sys);
+	if (rv != 0) {
 		return 2;
 	}
+
+	read_system(&sys, &tree);
 
 	if (strcmp(argv[1], "oom") == 0) {
 		fixture_oom = 1;
 		cli_opts_t inputs = tree;
 		inputs.root = 10;
-		return print_snapshot(&inputs, stdout, NULL, buff);
+		return print_snapshot(backend, &inputs, stdout, NULL, buff);
 	}
 
 	if (strcmp(argv[1], "duplicates") == 0) {
@@ -267,7 +203,7 @@ static int run(int argc, char **argv, buff_t *buff)
 		};
 		snapshot_t scan = { .procs = repeated, .n = 4 };
 		sort_procs(repeated, scan.n);
-		return print_trees(stdout, &lines, &scan, NULL, buff);
+		return print_trees(backend, stdout, &lines, &scan, NULL, buff);
 	}
 
 	if (strcmp(argv[1], "siblings") == 0) {
@@ -280,26 +216,11 @@ static int run(int argc, char **argv, buff_t *buff)
 		};
 		snapshot_t scan = { .procs = family, .n = 5 };
 		sort_procs(family, scan.n);
-		return print_trees(stdout, &tree, &scan, NULL, buff);
+		return print_trees(backend, stdout, &tree, &scan, NULL, buff);
 	}
 
 	/* Hand-built tables stand in for a scan, so sort them as collect_procs does. */
-	if (strcmp(argv[1], "system-once") == 0) {
-		sort_procs(procs, n);
-		if (print_trees(stdout, &tree, &current, NULL, buff) != 0) {
-			return 1;
-		}
-
-		if (print_trees(stdout, &tree, &current, NULL, buff) != 0) {
-			return 1;
-		}
-
-		printf("system reads: %d\n", fixture_system_reads);
-		return 0;
-	}
-
-	if (strncmp(argv[1], "commands", 8) == 0) {
-		fixture_commands = 1;
+	if (commands) {
 		if (strcmp(argv[1], "commands-filter") == 0) {
 			cli_opts_t inputs = tree;
 			inputs.use_filter = 1;
@@ -308,8 +229,8 @@ static int run(int argc, char **argv, buff_t *buff)
 				return 2;
 			}
 
-			int result =
-				print_snapshot(&inputs, stdout, NULL, buff);
+			int result = print_snapshot(backend, &inputs, stdout,
+						    NULL, buff);
 			regfree(&inputs.filter);
 			return result;
 		}
@@ -322,11 +243,15 @@ static int run(int argc, char **argv, buff_t *buff)
 		}
 		sort_procs(procs, current.n);
 		tree.color = strcmp(argv[1], "commands-color") == 0;
-		if (print_trees(stdout, &tree, &current, NULL, buff) != 0) {
+		rv = print_trees(backend, stdout, &tree, &current, NULL, buff);
+		if (rv != 0) {
 			return 1;
 		}
 
-		return print_trees(stdout, &tree, &current, NULL, buff);
+		set_command(60, "after", 5, 0);
+
+		return print_trees(backend, stdout, &tree, &current, NULL,
+				   buff);
 	}
 
 	if (strncmp(argv[1], "cpu", 3) == 0) {
@@ -382,15 +307,16 @@ static int run(int argc, char **argv, buff_t *buff)
 			cli_opts_t inputs = tree;
 			inputs.root = 999;
 			inputs.watch = 1;
-			if (print_snapshot(&inputs, stdout, &empty, buff) !=
-			    0) {
+			int result = print_snapshot(backend, &inputs, stdout,
+						    &empty, buff);
+			if (result != 0) {
 				return 1;
 			}
 
 			empty.sampled_at.tv_sec = 9;
 			empty.sampled_at.tv_nsec = 0;
-			int result = print_trees(stdout, &tree, &current,
-						 &empty, buff);
+			result = print_trees(backend, stdout, &tree, &current,
+					     &empty, buff);
 			free(empty.procs);
 			return result;
 		}
@@ -404,7 +330,7 @@ static int run(int argc, char **argv, buff_t *buff)
 		}
 
 		return print_trees(
-			stdout, &tree, &current,
+			backend, stdout, &tree, &current,
 			strcmp(argv[1], "cpu-first") == 0 ? NULL : &previous,
 			buff);
 	}
@@ -418,7 +344,8 @@ static int run(int argc, char **argv, buff_t *buff)
 		strcpy(procs[1].comm, "process");
 		sort_procs(procs, current.n);
 		tree.color = strcmp(argv[1], "usage-hidden-color") == 0;
-		return print_trees(stdout, &tree, &current, NULL, buff);
+		return print_trees(backend, stdout, &tree, &current, NULL,
+				   buff);
 	}
 
 	sort_procs(procs, n);
@@ -426,7 +353,7 @@ static int run(int argc, char **argv, buff_t *buff)
 				   strcmp(argv[1], "tree") == 0	 ? &tree :
 								   &lines;
 
-	return print_trees(stdout, inputs, &current, NULL, buff);
+	return print_trees(backend, stdout, inputs, &current, NULL, buff);
 }
 
 int main(int argc, char **argv)
