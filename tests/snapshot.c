@@ -222,30 +222,6 @@ static int run(int argc, char **argv, buff_t *buff)
 
 		return restored ? 0 : 1;
 	}
-	if (strcmp(argv[1], "sizes") == 0) {
-		static const uint64_t sizes[] = {
-			0,
-			1023,
-			1024,
-			10188,
-			10189,
-			10240,
-			1048063,
-			1048064,
-			1048576,
-			1610612736,
-			10737418240ULL,
-			1099511627776ULL,
-			1125899906842624ULL,
-			18446744073709551615ULL,
-		};
-		for (size_t i = 0; i < sizeof(sizes) / sizeof(*sizes); i++) {
-			char text[32];
-			format_size(text, sizeof(text), sizes[i]);
-			puts(text);
-		}
-		return 0;
-	}
 
 	proc_t procs[] = {
 		{ .pid = 60, .ppid = 20 },

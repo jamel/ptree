@@ -40,8 +40,9 @@ def main():
     writer.writerow(["mode", "size", "median_ms", "min_ms", "max_ms"])
     with tempfile.TemporaryDirectory(prefix="ptree-benchmark-") as directory:
         binary = Path(directory) / "benchmark"
-        subprocess.run([*compiler, *flags, str(root / "bench/benchmark.c"), str(root / "mem.c"),
-                        str(root / backend),
+        sources = ["bench/benchmark.c", "mem.c", "snapshot.c", "collect.c", "render.c",
+                   "opts.c", backend]
+        subprocess.run([*compiler, *flags, *(str(root / source) for source in sources),
                         *shlex.split(os.environ.get("LDFLAGS", "")), "-o", str(binary),
                         *shlex.split(os.environ.get("LDLIBS", ""))], check=True)
         for n in args.sizes:

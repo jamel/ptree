@@ -18,12 +18,23 @@ else
 endif
 
 TARGET := ptree
-SRC := ptree.c mem.c $(BACKEND)
+LIB_SRC := mem.c snapshot.c collect.c render.c opts.c
+SRC := ptree.c $(LIB_SRC) $(BACKEND)
 OBJ := $(SRC:.c=.o)
+LIB_OBJ := $(LIB_SRC:.c=.o)
+HEADERS := mem.h proc.h snapshot.h collect.h render.h opts.h
+UTEST_SRC := \
+	tests/utest.c \
+	tests/test.c \
+	tests/test_mem.c \
+	tests/test_snapshot.c \
+	tests/test_collect.c \
+	tests/test_render.c \
+	tests/test_opts.c
 TEST_PROGRAMS := \
+	tests/utest \
 	tests/snapshot \
 	tests/render \
-	tests/command_name \
 	tests/sleep \
 	tests/a-very-long-sleeper-name
 ifeq ($(OS),Darwin)
@@ -38,6 +49,7 @@ endif
 all: $(TARGET)
 
 test: $(TARGET) $(TEST_PROGRAMS)
+	tests/utest
 	python3 tests/run.py discover -s tests -v
 
 bench:
@@ -53,7 +65,7 @@ $(OBJ): override CFLAGS += \
 	-DPTREE_GIT_COMMIT='"$(GIT_COMMIT)"' \
 	-DPTREE_BUILD_DATE='"$(BUILD_DATE)"'
 
-$(OBJ): %.o: %.c mem.h proc.h $(COMMIT_STAMP) Makefile
+$(OBJ): %.o: %.c $(HEADERS) $(COMMIT_STAMP) Makefile
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # Refresh the stamp when HEAD changes, even if the source files did not change.
@@ -64,17 +76,17 @@ endif
 $(COMMIT_STAMP):
 	@printf '%s\n' '$(GIT_COMMIT)' > $@
 
-tests/snapshot: tests/snapshot.c ptree.c mem.c mem.h proc.h
-	$(CC) $(CFLAGS) -I. -o $@ $<
+tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h $(LIB_OBJ) $(HEADERS)
+	$(CC) $(CFLAGS) -I. -o $@ $(UTEST_SRC) $(LIB_OBJ) $(LDLIBS)
 
-tests/render: tests/render.c ptree.c mem.c mem.h proc.h $(BACKEND)
-	$(CC) $(CFLAGS) -I. -o $@ $< mem.c $(BACKEND)
+tests/snapshot: tests/snapshot.c ptree.c mem.c $(LIB_OBJ) $(HEADERS)
+	$(CC) $(CFLAGS) -I. -o $@ $< $(filter-out mem.o,$(LIB_OBJ))
 
-tests/command_name: tests/command_name.c ptree.c mem.c mem.h proc.h $(BACKEND)
-	$(CC) $(CFLAGS) -I. -o $@ $< mem.c $(BACKEND)
+tests/render: tests/render.c ptree.c $(LIB_OBJ) $(HEADERS) $(BACKEND)
+	$(CC) $(CFLAGS) -I. -o $@ $< $(LIB_OBJ) $(BACKEND)
 
-tests/macos: tests/macos.c proc_macos.c ptree.c mem.c mem.h proc.h
-	$(CC) $(CFLAGS) -I. -o $@ $< mem.c
+tests/macos: tests/macos.c proc_macos.c ptree.c $(LIB_OBJ) $(HEADERS)
+	$(CC) $(CFLAGS) -I. -o $@ $< $(LIB_OBJ)
 
 tests/linux: tests/linux.c proc_linux.c mem.c mem.h proc.h
 	$(CC) $(CFLAGS) -I. -o $@ $< mem.c

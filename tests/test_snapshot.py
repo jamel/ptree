@@ -61,13 +61,6 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
                                  (1, b"", f"{what}: Permission denied\n".encode()))
 
-    def test_sizes_use_binary_units_with_at_most_five_columns(self):
-        """Format byte counts with K, M, G, and T at unit and rounding boundaries"""
-        self.assertEqual(self.run_snapshot("sizes").splitlines(), [
-            "0", "1023", "1.0K", "9.9K", "10K", "10K", "1023K", "1.0M", "1.0M",
-            "1.5G", "10G", "1.0T", "1024T", "16777216T",
-        ])
-
     def test_system_values_are_read_once_per_run(self):
         """Read system values once for all the frames of a run"""
         self.assertEqual(self.run_snapshot("system-once").splitlines()[-1], "system reads: 1")

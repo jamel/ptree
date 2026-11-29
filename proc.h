@@ -33,6 +33,12 @@ typedef struct {
 	size_t name_max; /* the name length the OS truncates to */
 } proc_system_t;
 
+/* The part of a command line to highlight: [start, end). */
+typedef struct {
+	size_t start;
+	size_t end;
+} command_name_t;
+
 typedef struct proc_scan proc_scan_t; /* defined by each backend */
 
 /* Start a scan of every process into *out. */

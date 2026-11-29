@@ -2,9 +2,9 @@
 ptree
 .ptree-commit
 __pycache__/
+tests/utest
 tests/snapshot
 tests/render
-tests/command_name
 tests/sleep
 tests/a-very-long-sleeper-name
 tests/macos
