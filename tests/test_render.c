@@ -445,12 +445,12 @@ static void test_render_cpu_after_empty_frame(void)
 
 /* Add a command line to snap as read_commands leaves it. */
 static void set_command(snapshot_t *snap, pid_t pid, const char *text,
-			command_name_t name)
+			span_t name)
 {
 	proc_t *proc = &snap->procs[find_proc(snap, pid)];
 	size_t len = strlen(text);
 
-	proc->cmdline = (command_name_t){
+	proc->cmdline = (span_t){
 		.start = snap->commands.len,
 		.end = snap->commands.len + len,
 	};
@@ -470,11 +470,10 @@ static void commands(proc_t procs[6], char *xs, snapshot_t *snap)
 	flat(procs, snap);
 	memset(xs, 'x', 5000);
 	strcpy(xs + 5000, " tail");
-	set_command(snap, 10, xs, (command_name_t){ .end = 5000 });
-	set_command(snap, 20, "short", (command_name_t){ .end = 5 });
-	set_command(snap, 50, "line\nbreak", (command_name_t){ .end = 10 });
-	set_command(snap, 60, "before",
-		    (command_name_t){ .start = 3, .end = 6 });
+	set_command(snap, 10, xs, (span_t){ .end = 5000 });
+	set_command(snap, 20, "short", (span_t){ .end = 5 });
+	set_command(snap, 50, "line\nbreak", (span_t){ .end = 10 });
+	set_command(snap, 60, "before", (span_t){ .start = 3, .end = 6 });
 }
 
 static void test_render_commands(void)
@@ -530,7 +529,7 @@ static void test_render_control_characters(void)
 
 	fill(&proc, 1);
 	scan(&proc, 1, &snap);
-	set_command(&snap, 10, "a\tb\x7f", (command_name_t){ .end = 4 });
+	set_command(&snap, 10, "a\tb\x7f", (span_t){ .end = 4 });
 	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame),
 		"    PID  %CPU   RSS COMMAND\n"
 		"     10  10.0  400K a?b?\n");

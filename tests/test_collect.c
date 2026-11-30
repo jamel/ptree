@@ -35,7 +35,7 @@ static const char *pick(size_t name_max, const char *comm,
 		cmdline.len--;
 	}
 
-	command_name_t name = find_command_name(&cmdline, comm, name_max);
+	span_t name = find_command_name(&cmdline, comm, name_max);
 	T_OK(buff_reserve(text, cmdline.len + 3));
 	text->len = 0;
 	for (size_t i = 0; i <= cmdline.len; i++) {

@@ -18,7 +18,7 @@
 typedef struct {
 	uint32_t start;
 	uint32_t end;
-} command_name_t;
+} span_t;
 
 /* What the tree walks read comes first, so that it shares a cache line. */
 typedef struct {
@@ -33,8 +33,8 @@ typedef struct {
 	uint8_t selected : 1;
 	uint8_t usage_hidden : 1; /* CPU and RSS unreadable; 0 = readable */
 	/* in the snapshot's commands; empty when unread, empty or unreadable */
-	command_name_t cmdline;
-	command_name_t name; /* the part of the command line to highlight */
+	span_t cmdline;
+	span_t name; /* the part of the command line to highlight */
 	uint64_t utime_ns, stime_ns; /* CPU time */
 	uint64_t start_ns; /* start time, ns since boot */
 	uint64_t rss_bytes;

@@ -18,8 +18,8 @@
  * renamed itself or supplied a different argv[0]. The OS may truncate comm to
  * name_max bytes.
  */
-command_name_t find_command_name(const buff_t *cmdline, const char *comm,
-				 size_t name_max);
+span_t find_command_name(const buff_t *cmdline, const char *comm,
+			 size_t name_max);
 
 /*
  * Scan every process into snap, reusing its buffers: index by PID, mark the

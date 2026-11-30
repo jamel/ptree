@@ -20,10 +20,10 @@ static const char *rmemchr(const char *s, char c, size_t n)
 	return NULL;
 }
 
-command_name_t find_command_name(const buff_t *cmdline, const char *comm,
-				 size_t name_max)
+span_t find_command_name(const buff_t *cmdline, const char *comm,
+			 size_t name_max)
 {
-	command_name_t name = { 0 };
+	span_t name = { 0 };
 	const char *data = cmdline->data;
 	const size_t n = cmdline->len;
 	const size_t comm_len = strlen(comm);
@@ -38,11 +38,11 @@ command_name_t find_command_name(const buff_t *cmdline, const char *comm,
 			(end - base == comm_len || comm_len == name_max) &&
 			memcmp(data + base, comm, comm_len) == 0;
 		if (matched) {
-			return (command_name_t){ .start = base, .end = end };
+			return (span_t){ .start = base, .end = end };
 		}
 
 		if (arg == 0) {
-			name = (command_name_t){ .start = base, .end = end };
+			name = (span_t){ .start = base, .end = end };
 		}
 
 		arg = end + 1;
@@ -204,7 +204,7 @@ static int read_command(proc_backend_t *backend, size_t name_max, proc_t *proc,
 	/* NULs still separate the arguments here, so spaces in paths are safe. */
 	proc->name = find_command_name(&cmdline, proc->comm, name_max);
 	join_args(cmdline.data, cmdline.len);
-	proc->cmdline = (command_name_t){
+	proc->cmdline = (span_t){
 		.start = start,
 		.end = start + cmdline.len,
 	};
@@ -219,8 +219,8 @@ int read_commands(proc_backend_t *backend, size_t name_max, snapshot_t *snap)
 
 	for (size_t i = 0; i < snap->n; i++) {
 		proc_t *proc = &snap->procs[i];
-		proc->cmdline = (command_name_t){ 0 };
-		proc->name = (command_name_t){ 0 };
+		proc->cmdline = (span_t){ 0 };
+		proc->name = (span_t){ 0 };
 		if (!proc->selected) {
 			continue;
 		}

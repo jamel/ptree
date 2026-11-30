@@ -129,8 +129,8 @@ static int print_text(const char *text, size_t n, buff_t *frame)
 }
 
 /* Print a command, dimming what precedes its name and brightening the name. */
-static int print_command(const char *command, size_t n, command_name_t name,
-			 int color, buff_t *frame)
+static int print_command(const char *command, size_t n, span_t name, int color,
+			 buff_t *frame)
 {
 	if (!color) {
 		return print_text(command, n, frame);
@@ -228,7 +228,7 @@ static int print_branches(const proc_t *procs, const size_t *ancestors,
 static int print_command_line(const snapshot_t *current, const proc_t *proc,
 			      int color, buff_t *frame)
 {
-	const command_name_t cmdline = proc->cmdline;
+	const span_t cmdline = proc->cmdline;
 	if (cmdline.end > cmdline.start) {
 		int rv = print_command(current->commands.data + cmdline.start,
 				       cmdline.end - cmdline.start, proc->name,
@@ -246,8 +246,8 @@ static int print_command_line(const snapshot_t *current, const proc_t *proc,
 		return rv;
 	}
 
-	rv = print_command(proc->comm, length,
-			   (command_name_t){ .end = length }, color, frame);
+	rv = print_command(proc->comm, length, (span_t){ .end = length }, color,
+			   frame);
 	if (rv != 0) {
 		return rv;
 	}
