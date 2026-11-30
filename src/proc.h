@@ -28,7 +28,7 @@ typedef struct {
 	uint64_t utime_ns, stime_ns; /* CPU time */
 	uint64_t start_ns; /* start time, ns since boot */
 	uint64_t rss_bytes;
-	char comm[256];
+	char comm[64]; /* up to 63 characters, for Linux kernel threads */
 	size_t order; /* position in the scan */
 	/* table indices or SIZE_MAX, set by find_parents and link_children */
 	size_t parent, child, sibling;

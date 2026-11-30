@@ -124,6 +124,29 @@ static void test_linux_parse_stat_rejects_malformed(void)
 	T_ERR(proc_linux_parse_stat("42 (x) S 7", 10000000, 4096, &proc), EIO);
 }
 
+/* Linux kernel threads have names up to 63 characters. */
+static void test_linux_parse_stat_long_name(void)
+{
+	const char *fields = strrchr(STAT_LINE("25"), ')') + 1;
+	char name[71];
+	char line[256];
+	proc_t proc = { 0 };
+
+	memset(name, 'k', 70);
+	name[70] = '\0';
+
+	snprintf(line, sizeof(line), "42 (%.63s)%s", name, fields);
+	T_OK(proc_linux_parse_stat(line, 10000000, 4096, &proc));
+	T_EQ(strlen(proc.comm), 63);
+
+	proc = (proc_t){ 0 };
+	snprintf(line, sizeof(line), "42 (%s)%s", name, fields);
+	T_OK(proc_linux_parse_stat(line, 10000000, 4096, &proc));
+	T_EQ(strlen(proc.comm), 63);
+	T_MEMEQ(proc.comm, name, 63);
+	T_EQ(proc.ppid, 7);
+}
+
 static void test_linux_next_dirent(void)
 {
 	char *buf = malloc(64);
@@ -284,6 +307,7 @@ void backend_suite(void)
 {
 	T_RUN(test_linux_parse_stat);
 	T_RUN(test_linux_parse_stat_rejects_malformed);
+	T_RUN(test_linux_parse_stat_long_name);
 	T_RUN(test_linux_next_dirent);
 	T_RUN(test_linux_scan_skips_vanished_and_others);
 	T_RUN(test_linux_missing_pid_max);
