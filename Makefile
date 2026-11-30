@@ -5,6 +5,7 @@ LDFLAGS ?=
 LDLIBS ?=
 OS ?= $(shell uname -s)
 
+VERSION := 1.0.0
 GIT_COMMIT := $(shell git --git-dir=.git rev-parse --short HEAD 2>/dev/null || printf unknown)
 BUILD_DATE := $(shell date +%F)
 COMMIT_STAMP := build/commit
@@ -64,6 +65,7 @@ $(TARGET): $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
 
 $(OBJ): override CFLAGS += \
+	-DPTREE_VERSION='"$(VERSION)"' \
 	-DPTREE_GIT_COMMIT='"$(GIT_COMMIT)"' \
 	-DPTREE_BUILD_DATE='"$(BUILD_DATE)"'
 

@@ -10,6 +10,10 @@
 
 #include "opts.h"
 
+#ifndef PTREE_VERSION
+#define PTREE_VERSION "unknown"
+#endif
+
 #ifndef PTREE_GIT_COMMIT
 #define PTREE_GIT_COMMIT "unknown"
 #endif
@@ -67,10 +71,11 @@ parse_result_t parse_opts(int argc, char **argv, cli_opts_t *opts)
 			}
 			break;
 		case 'v':
-			printf("ptree 1.0.0 (%s, %s)\n"
+			printf("ptree %s (%s, %s)\n"
 			       "Copyright (C) 2026 Sergey Polovko <sergey@polovko.me>\n"
 			       "License MIT <https://opensource.org/license/mit>\n",
-			       PTREE_GIT_COMMIT, PTREE_BUILD_DATE);
+			       PTREE_VERSION, PTREE_GIT_COMMIT,
+			       PTREE_BUILD_DATE);
 			return PARSE_EXIT;
 		case 'h':
 			printf("usage: %s [OPTIONS] (-p <pid> | -f <pattern>)\n"
