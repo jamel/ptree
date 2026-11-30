@@ -33,6 +33,6 @@ int collect(proc_backend_t *backend, pid_t root, const regex_t *filter,
 /*
  * Read the selected processes' command lines into snap->commands, with NULs
  * turned into spaces and each one's highlight range. A process whose command
- * line can't be read gets cmdline_len 0; only ENOMEM fails the call.
+ * line can't be read gets an empty cmdline; only ENOMEM fails the call.
  */
 int read_commands(proc_backend_t *backend, size_t name_max, snapshot_t *snap);

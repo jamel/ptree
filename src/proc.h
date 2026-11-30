@@ -13,7 +13,8 @@
 
 #include "mem.h"
 
-/* The part of a command line to highlight: [start, end). */
+/* A byte range [start, end): a command line in the snapshot's commands, or the
+ * part of one to highlight. */
 typedef struct {
 	uint32_t start;
 	uint32_t end;
@@ -31,8 +32,8 @@ typedef struct {
 	/* matched, or a descendant of a matched process */
 	uint8_t selected : 1;
 	uint8_t usage_hidden : 1; /* CPU and RSS unreadable; 0 = readable */
-	uint32_t cmdline; /* offset of the command line in the snapshot's commands */
-	uint32_t cmdline_len; /* 0 when unread, empty or unreadable */
+	/* in the snapshot's commands; empty when unread, empty or unreadable */
+	command_name_t cmdline;
 	command_name_t name; /* the part of the command line to highlight */
 	uint64_t utime_ns, stime_ns; /* CPU time */
 	uint64_t start_ns; /* start time, ns since boot */

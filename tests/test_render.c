@@ -450,8 +450,10 @@ static void set_command(snapshot_t *snap, pid_t pid, const char *text,
 	proc_t *proc = &snap->procs[find_proc(snap, pid)];
 	size_t len = strlen(text);
 
-	proc->cmdline = snap->commands.len;
-	proc->cmdline_len = len;
+	proc->cmdline = (command_name_t){
+		.start = snap->commands.len,
+		.end = snap->commands.len + len,
+	};
 	proc->name = name;
 	T_OK(buff_reserve(&snap->commands, snap->commands.len + len + 1));
 	memcpy(snap->commands.data + snap->commands.len, text, len + 1);

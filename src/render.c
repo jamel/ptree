@@ -228,10 +228,11 @@ static int print_branches(const proc_t *procs, const size_t *ancestors,
 static int print_command_line(const snapshot_t *current, const proc_t *proc,
 			      int color, buff_t *frame)
 {
-	if (proc->cmdline_len) {
-		int rv = print_command(current->commands.data + proc->cmdline,
-				       proc->cmdline_len, proc->name, color,
-				       frame);
+	const command_name_t cmdline = proc->cmdline;
+	if (cmdline.end > cmdline.start) {
+		int rv = print_command(current->commands.data + cmdline.start,
+				       cmdline.end - cmdline.start, proc->name,
+				       color, frame);
 		if (rv != 0) {
 			return rv;
 		}

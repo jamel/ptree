@@ -204,8 +204,10 @@ static int read_command(proc_backend_t *backend, size_t name_max, proc_t *proc,
 	/* NULs still separate the arguments here, so spaces in paths are safe. */
 	proc->name = find_command_name(&cmdline, proc->comm, name_max);
 	join_args(cmdline.data, cmdline.len);
-	proc->cmdline = start;
-	proc->cmdline_len = cmdline.len;
+	proc->cmdline = (command_name_t){
+		.start = start,
+		.end = start + cmdline.len,
+	};
 	commands->len++;
 
 	return 0;
@@ -217,8 +219,7 @@ int read_commands(proc_backend_t *backend, size_t name_max, snapshot_t *snap)
 
 	for (size_t i = 0; i < snap->n; i++) {
 		proc_t *proc = &snap->procs[i];
-		proc->cmdline = 0;
-		proc->cmdline_len = 0;
+		proc->cmdline = (command_name_t){ 0 };
 		proc->name = (command_name_t){ 0 };
 		if (!proc->selected) {
 			continue;

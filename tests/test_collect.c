@@ -245,8 +245,9 @@ static void frame(pid_t root, snapshot_t *snap)
 #define T_COMMAND(snap, pid, text, len)                                    \
 	do {                                                               \
 		const proc_t *t_p_ = entry(snap, pid);                     \
-		T_EQ(t_p_->cmdline_len, len);                              \
-		T_MEMEQ((snap)->commands.data + t_p_->cmdline, text, len); \
+		T_EQ(t_p_->cmdline.end - t_p_->cmdline.start, len);        \
+		T_MEMEQ((snap)->commands.data + t_p_->cmdline.start, text, \
+			len);                                              \
 	} while (0)
 
 static void test_collect_root_and_descendants(void)
@@ -377,7 +378,8 @@ static void test_read_commands_selected_only(void)
 	serve_family(procs);
 	frame(10, &snap);
 	T_EQ(fake_backend->cmdline_reads, 3);
-	T_EQ(entry(&snap, 40)->cmdline_len, 0);
+	const proc_t *unselected = entry(&snap, 40);
+	T_EQ(unselected->cmdline.start, unselected->cmdline.end);
 	snapshot_free(&snap);
 }
 
@@ -441,7 +443,7 @@ static void test_read_commands_errors(void)
 	fake_backend->fail_code = EACCES;
 	T_OK(read_commands(fake_backend, LINUX_NAME_MAX, &snap));
 	for (size_t i = 0; i < snap.n; i++) {
-		T_EQ(snap.procs[i].cmdline_len, 0);
+		T_EQ(snap.procs[i].cmdline.start, snap.procs[i].cmdline.end);
 	}
 
 	snapshot_free(&snap);
