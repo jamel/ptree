@@ -32,16 +32,17 @@ def main():
     root = Path(__file__).resolve().parent.parent
     compiler = shlex.split(os.environ.get("CC", "cc"))
     flags = shlex.split(os.environ.get("CFLAGS", "-std=c11 -Wall -Wextra -Wpedantic -O2"))
-    backend = os.environ.get("BACKEND", {"Linux": "proc_linux.c",
-                                         "Darwin": "proc_macos.c"}[platform.system()])
+    backend = os.environ.get("BACKEND", {"Linux": "src/proc_linux.c",
+                                         "Darwin": "src/proc_macos.c"}[platform.system()])
     print(f"# {platform.platform()}; build: {shlex.join(compiler + flags)}; "
           f"samples={args.samples}; LC_ALL=C.UTF-8", file=sys.stderr)
     writer = csv.writer(sys.stdout)
     writer.writerow(["mode", "size", "median_ms", "min_ms", "max_ms"])
     with tempfile.TemporaryDirectory(prefix="ptree-benchmark-") as directory:
         binary = Path(directory) / "benchmark"
-        sources = ["bench/benchmark.c", "mem.c", "snapshot.c", "collect.c", "render.c", backend]
-        subprocess.run([*compiler, *flags, "-I", str(root),
+        sources = ["bench/benchmark.c", "src/mem.c", "src/snapshot.c", "src/collect.c",
+                   "src/render.c", backend]
+        subprocess.run([*compiler, *flags, "-I", str(root / "src"),
                         *(str(root / source) for source in sources),
                         *shlex.split(os.environ.get("LDFLAGS", "")), "-o", str(binary),
                         *shlex.split(os.environ.get("LDLIBS", ""))], check=True)

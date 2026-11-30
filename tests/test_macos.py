@@ -5,13 +5,13 @@ import subprocess
 import sys
 import unittest
 
-from test_watch import PYTHON
+from test_watch import PTREE, PYTHON
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS backend")
 class MacosTests(unittest.TestCase):
     def run_ptree(self, *args):
-        return subprocess.run(["./ptree", *args], capture_output=True, text=True,
+        return subprocess.run([PTREE, *args], capture_output=True, text=True,
                               timeout=3, env={**os.environ, "NO_COLOR": "1"})
 
     @unittest.skipIf(os.geteuid() == 0, "root reads every process")

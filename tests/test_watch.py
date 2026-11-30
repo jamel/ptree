@@ -16,7 +16,9 @@ from pathlib import Path
 
 
 CLEAR = b"\x1b[H\x1b[J"
-TESTS = Path(__file__).resolve().parent
+BUILD = Path(__file__).resolve().parent.parent / "build"
+PTREE = str(BUILD / "ptree")
+TESTS = BUILD / "tests"
 SLEEP = str(TESTS / "sleep")
 
 
@@ -42,11 +44,11 @@ class Watch:
         if terminal:
             self.fd, slave = pty.openpty()
             fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
-            self.proc = subprocess.Popen(["./ptree", *args], stdout=slave,
+            self.proc = subprocess.Popen([PTREE, *args], stdout=slave,
                                          stderr=subprocess.PIPE, env=env)
             os.close(slave)
         else:
-            self.proc = subprocess.Popen(["./ptree", *args], stdout=subprocess.PIPE,
+            self.proc = subprocess.Popen([PTREE, *args], stdout=subprocess.PIPE,
                                          stderr=subprocess.PIPE, env=env)
             self.fd = self.proc.stdout.fileno()
         case.addCleanup(self.close)
@@ -197,7 +199,7 @@ class WatchTests(unittest.TestCase):
         """Reject invalid refresh intervals"""
         for value in ("", "0", "-1", "abc", "1s", "nan", "inf", "1e100", "1e-100"):
             with self.subTest(interval=value):
-                result = subprocess.run(["./ptree", f"--watch={value}", "-p", "1"],
+                result = subprocess.run([PTREE, f"--watch={value}", "-p", "1"],
                                         capture_output=True, timeout=2)
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, b"")

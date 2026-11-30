@@ -7,7 +7,7 @@ import sys
 import unittest
 import uuid
 
-from test_watch import PYTHON
+from test_watch import PTREE, PYTHON
 
 
 def read_fixture_pids(proc):
@@ -59,7 +59,7 @@ class PtreeTests(unittest.TestCase):
         return self.start_tree("first") + self.start_tree("second")
 
     def run_ptree(self, *args, status=0):
-        result = subprocess.run(["./ptree", *args], capture_output=True,
+        result = subprocess.run([PTREE, *args], capture_output=True,
                                 text=True, timeout=3)
         self.assertEqual(result.returncode, status, result.stderr)
         if status:
@@ -161,7 +161,7 @@ class PtreeTests(unittest.TestCase):
 
     def test_filter_excludes_own_process(self):
         """Exclude ptree itself from filter results"""
-        self.run_ptree("-f", r"^\./ptree -f ", status=1)
+        self.run_ptree("-f", "/build/ptree -f ", status=1)
 
     def test_invalid_filter(self):
         """Reject invalid filter patterns"""

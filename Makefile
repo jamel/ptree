@@ -7,24 +7,25 @@ OS ?= $(shell uname -s)
 
 GIT_COMMIT := $(shell git --git-dir=.git rev-parse --short HEAD 2>/dev/null || printf unknown)
 BUILD_DATE := $(shell date +%F)
-COMMIT_STAMP := .ptree-commit
+COMMIT_STAMP := build/commit
 
 ifeq ($(OS),Linux)
-  BACKEND := proc_linux.c
+  BACKEND := src/proc_linux.c
   BACKEND_TEST := tests/test_proc_linux.c
 else ifeq ($(OS),Darwin)
-  BACKEND := proc_macos.c
+  BACKEND := src/proc_macos.c
   BACKEND_TEST := tests/test_proc_macos.c
 else
   $(error ptree supports Linux and macOS (Darwin), not "$(OS)")
 endif
 
-TARGET := ptree
-LIB_SRC := mem.c snapshot.c collect.c render.c opts.c
-SRC := ptree.c $(LIB_SRC) $(BACKEND)
-OBJ := $(SRC:.c=.o)
-LIB_OBJ := $(LIB_SRC:.c=.o)
-HEADERS := mem.h proc.h proc_linux.h proc_macos.h snapshot.h collect.h render.h opts.h
+TARGET := build/ptree
+LIB_SRC := src/mem.c src/snapshot.c src/collect.c src/render.c src/opts.c
+SRC := src/ptree.c $(LIB_SRC) $(BACKEND)
+OBJ := $(SRC:src/%.c=build/%.o)
+LIB_OBJ := $(LIB_SRC:src/%.c=build/%.o)
+BACKEND_OBJ := $(BACKEND:src/%.c=build/%.o)
+HEADERS := $(wildcard src/*.h)
 UTEST_SRC := \
 	tests/utest.c \
 	tests/test.c \
@@ -39,25 +40,25 @@ UTEST_OS_SRC := \
 	tests/test.c \
 	$(BACKEND_TEST)
 TEST_PROGRAMS := \
-	tests/utest \
-	tests/utest-os \
-	tests/sleep \
-	tests/a-very-long-sleeper-name
+	build/tests/utest \
+	build/tests/utest-os \
+	build/tests/sleep \
+	build/tests/a-very-long-sleeper-name
 
 .PHONY: all test bench fmt clean FORCE
 
 all: $(TARGET)
 
 test: $(TARGET) $(TEST_PROGRAMS)
-	tests/utest
-	tests/utest-os
+	build/tests/utest
+	build/tests/utest-os
 	python3 tests/run.py discover -s tests -v
 
 bench:
 	BACKEND="$(BACKEND)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" LDLIBS="$(LDLIBS)" python3 bench/run.py
 
 fmt:
-	$(CLANG_FORMAT) --style=file -i $(wildcard *.c *.h bench/*.c bench/*.h tests/*.c tests/*.h)
+	$(CLANG_FORMAT) --style=file -i $(wildcard src/*.c src/*.h bench/*.c bench/*.h tests/*.c tests/*.h)
 
 $(TARGET): $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -66,7 +67,7 @@ $(OBJ): override CFLAGS += \
 	-DPTREE_GIT_COMMIT='"$(GIT_COMMIT)"' \
 	-DPTREE_BUILD_DATE='"$(BUILD_DATE)"'
 
-$(OBJ): %.o: %.c $(HEADERS) $(COMMIT_STAMP) Makefile
+$(OBJ): build/%.o: src/%.c $(HEADERS) $(COMMIT_STAMP) Makefile | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # Refresh the stamp when HEAD changes, even if the source files did not change.
@@ -74,17 +75,20 @@ ifneq ($(GIT_COMMIT),$(shell cat $(COMMIT_STAMP) 2>/dev/null))
 $(COMMIT_STAMP): FORCE
 endif
 
-$(COMMIT_STAMP):
+$(COMMIT_STAMP): | build
 	@printf '%s\n' '$(GIT_COMMIT)' > $@
 
-tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h tests/fake_backend.h $(LIB_OBJ) $(HEADERS)
-	$(CC) $(CFLAGS) -I. -o $@ $(UTEST_SRC) $(LIB_OBJ) $(LDLIBS)
+build/tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h tests/fake_backend.h $(LIB_OBJ) $(HEADERS) | build/tests
+	$(CC) $(CFLAGS) -Isrc -o $@ $(UTEST_SRC) $(LIB_OBJ) $(LDLIBS)
 
-tests/utest-os: $(UTEST_OS_SRC) tests/test.h tests/suites.h mem.o $(BACKEND:.c=.o) $(HEADERS)
-	$(CC) $(CFLAGS) -I. -o $@ $(UTEST_OS_SRC) mem.o $(BACKEND:.c=.o) $(LDLIBS)
+build/tests/utest-os: $(UTEST_OS_SRC) tests/test.h tests/suites.h build/mem.o $(BACKEND_OBJ) $(HEADERS) | build/tests
+	$(CC) $(CFLAGS) -Isrc -o $@ $(UTEST_OS_SRC) build/mem.o $(BACKEND_OBJ) $(LDLIBS)
 
-tests/sleep tests/a-very-long-sleeper-name: tests/sleeper.c
+build/tests/sleep build/tests/a-very-long-sleeper-name: tests/sleeper.c | build/tests
 	$(CC) $(CFLAGS) -o $@ $<
 
+build build/tests:
+	mkdir -p $@
+
 clean:
-	rm -f $(TARGET) $(OBJ) $(COMMIT_STAMP) $(TEST_PROGRAMS)
+	rm -rf build

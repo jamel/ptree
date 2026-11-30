@@ -24,7 +24,7 @@ You need Linux or macOS, a C compiler, and Make. On macOS,
 
 ```sh
 make
-sudo install -m 755 ptree /usr/local/bin/ptree
+sudo install -m 755 build/ptree /usr/local/bin/ptree
 ```
 
 ## Use

@@ -10,7 +10,7 @@ import time
 import unittest
 import uuid
 
-from test_watch import PYTHON, SLEEP, TESTS, Watch
+from test_watch import PTREE, PYTHON, SLEEP, TESTS, Watch
 
 SIZE = r"\d+(?:\.\d)?[KMGT]?"
 
@@ -108,7 +108,7 @@ class TreeTests(unittest.TestCase):
         return rows
 
     def run_tree(self, *args):
-        result = subprocess.run(["./ptree", *args], capture_output=True, text=True,
+        result = subprocess.run([PTREE, *args], capture_output=True, text=True,
                                 timeout=3, env=self.env)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
@@ -397,7 +397,7 @@ class TreeTests(unittest.TestCase):
                              (["-t", "-p", str(os.getpid())], 2),
                              (["--tree", "-p", str(os.getpid())], 2)):
             with self.subTest(args=args):
-                result = subprocess.run(["./ptree", *args], capture_output=True,
+                result = subprocess.run([PTREE, *args], capture_output=True,
                                         timeout=3)
                 self.assertEqual(result.returncode, status)
                 self.assertEqual(result.stdout, b"")

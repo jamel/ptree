@@ -1,8 +1,2 @@
-*.o
-ptree
-.ptree-commit
+/build/
 __pycache__/
-tests/utest
-tests/utest-os
-tests/sleep
-tests/a-very-long-sleeper-name
