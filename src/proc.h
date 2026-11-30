@@ -19,24 +19,25 @@ typedef struct {
 	uint32_t end;
 } command_name_t;
 
+/* What the tree walks read comes first, so that it shares a cache line. */
 typedef struct {
 	pid_t pid;
 	pid_t ppid;
-	uint8_t matched : 1; /* chosen by -p or -f */
-	/* matched, or a descendant of a matched process */
-	uint8_t selected : 1;
-	uint8_t usage_hidden : 1; /* CPU and RSS unreadable; 0 = readable */
-	uint64_t utime_ns, stime_ns; /* CPU time */
-	uint64_t start_ns; /* start time, ns since boot */
-	uint64_t rss_bytes;
-	char comm[64]; /* up to 63 characters, for Linux kernel threads */
 	/* table indices or UINT32_MAX, set by find_parents and link_children */
 	uint32_t parent;
 	uint32_t child;
 	uint32_t sibling;
+	uint8_t matched : 1; /* chosen by -p or -f */
+	/* matched, or a descendant of a matched process */
+	uint8_t selected : 1;
+	uint8_t usage_hidden : 1; /* CPU and RSS unreadable; 0 = readable */
 	uint32_t cmdline; /* offset of the command line in the snapshot's commands */
 	uint32_t cmdline_len; /* 0 when unread, empty or unreadable */
 	command_name_t name; /* the part of the command line to highlight */
+	uint64_t utime_ns, stime_ns; /* CPU time */
+	uint64_t start_ns; /* start time, ns since boot */
+	uint64_t rss_bytes;
+	char comm[64]; /* up to 63 characters, for Linux kernel threads */
 } proc_t;
 
 typedef struct {
