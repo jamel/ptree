@@ -9,6 +9,16 @@ VERSION := 1.0.0
 GIT_COMMIT := $(shell git --git-dir=.git rev-parse --short HEAD 2>/dev/null || printf unknown)
 BUILD_DATE := $(shell date +%F)
 COMMIT_STAMP := build/commit
+FLAGS_STAMP := build/flags
+SANITIZE_FLAGS := -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
+
+ifneq ($(filter sanitize,$(MAKECMDGOALS)),)
+  override CFLAGS += -g $(SANITIZE_FLAGS)
+  override LDFLAGS += $(SANITIZE_FLAGS)
+  export UBSAN_OPTIONS ?= print_stacktrace=1
+endif
+
+BUILD_FLAGS := $(strip $(CC) $(CFLAGS) $(LDFLAGS) $(LDLIBS))
 
 ifeq ($(OS),Linux)
   BACKEND := src/proc_linux.c
@@ -46,7 +56,7 @@ TEST_PROGRAMS := \
 	build/tests/sleep \
 	build/tests/a-very-long-sleeper-name
 
-.PHONY: all test bench fmt clean FORCE
+.PHONY: all test sanitize bench fmt clean FORCE
 
 all: $(TARGET)
 
@@ -54,6 +64,8 @@ test: $(TARGET) $(TEST_PROGRAMS)
 	build/tests/utest
 	build/tests/utest-os
 	python3 tests/run.py discover -s tests -v
+
+sanitize: test
 
 bench:
 	BACKEND="$(BACKEND)" CC="$(CC)" CFLAGS="$(CFLAGS)" LDFLAGS="$(LDFLAGS)" LDLIBS="$(LDLIBS)" python3 bench/run.py
@@ -69,7 +81,7 @@ $(OBJ): override CFLAGS += \
 	-DPTREE_GIT_COMMIT='"$(GIT_COMMIT)"' \
 	-DPTREE_BUILD_DATE='"$(BUILD_DATE)"'
 
-$(OBJ): build/%.o: src/%.c $(HEADERS) $(COMMIT_STAMP) Makefile | build
+$(OBJ): build/%.o: src/%.c $(HEADERS) $(COMMIT_STAMP) $(FLAGS_STAMP) Makefile | build
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 # Refresh the stamp when HEAD changes, even if the source files did not change.
@@ -80,13 +92,21 @@ endif
 $(COMMIT_STAMP): | build
 	@printf '%s\n' '$(GIT_COMMIT)' > $@
 
-build/tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h tests/fake_backend.h $(LIB_OBJ) $(HEADERS) | build/tests
+# Rebuild everything when the compiler or its flags change, as for sanitize.
+ifneq ($(BUILD_FLAGS),$(shell cat $(FLAGS_STAMP) 2>/dev/null))
+$(FLAGS_STAMP): FORCE
+endif
+
+$(FLAGS_STAMP): | build
+	@printf '%s\n' '$(BUILD_FLAGS)' > $@
+
+build/tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h tests/fake_backend.h $(LIB_OBJ) $(HEADERS) $(FLAGS_STAMP) | build/tests
 	$(CC) $(CFLAGS) -Isrc -o $@ $(UTEST_SRC) $(LIB_OBJ) $(LDLIBS)
 
-build/tests/utest-os: $(UTEST_OS_SRC) tests/test.h tests/suites.h build/mem.o $(BACKEND_OBJ) $(HEADERS) | build/tests
+build/tests/utest-os: $(UTEST_OS_SRC) tests/test.h tests/suites.h build/mem.o $(BACKEND_OBJ) $(HEADERS) $(FLAGS_STAMP) | build/tests
 	$(CC) $(CFLAGS) -Isrc -o $@ $(UTEST_OS_SRC) build/mem.o $(BACKEND_OBJ) $(LDLIBS)
 
-build/tests/sleep build/tests/a-very-long-sleeper-name: tests/sleeper.c | build/tests
+build/tests/sleep build/tests/a-very-long-sleeper-name: tests/sleeper.c $(FLAGS_STAMP) | build/tests
 	$(CC) $(CFLAGS) -o $@ $<
 
 build build/tests:

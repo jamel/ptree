@@ -52,15 +52,18 @@ ps -o pid,ppid,user,stat,etime,%cpu,%mem,args --forest -p "$(ptree -c -p 1234)"
 ## Development
 
 ```sh
-make         # build
-make test    # run the tests (needs Python 3)
-make bench   # run the benchmarks (needs Python 3)
-make fmt     # format the code in Linux kernel style (needs clang-format)
-make clean   # remove build output
+make          # build
+make test     # run the tests (needs Python 3)
+make sanitize # run the tests with ASan and UBSan, and LSan on Linux
+make bench    # run the benchmarks (needs Python 3)
+make fmt      # format the code in Linux kernel style (needs clang-format)
+make clean    # remove build output
 ```
 
 More on benchmarks in [bench/README.md](bench/README.md). To use a specific
-clang-format, run `make fmt CLANG_FORMAT=clang-format-20`.
+clang-format, run `make fmt CLANG_FORMAT=clang-format-20`. Apple clang has no
+LeakSanitizer, so on macOS check for leaks with
+`leaks --atExit -- build/ptree -p 1`.
 
 ## License
 
