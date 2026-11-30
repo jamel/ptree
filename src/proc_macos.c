@@ -165,6 +165,7 @@ int proc_backend_open(proc_backend_t **out, proc_system_t *sys)
 		return ENOMEM;
 	}
 
+	backend->procs.tag = MEM_BACKEND_PROCS;
 	backend->tick_hz = hz;
 	/* XNU's PID_MAX is 99999, and no sysctl exposes it. */
 	*sys = (proc_system_t){

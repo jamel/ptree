@@ -38,18 +38,21 @@ PYTHON = python_binary()
 
 
 class Watch:
-    def __init__(self, case, args, terminal=False, rows=24, cols=80, env=None):
+    def __init__(self, case, args, terminal=False, rows=24, cols=80, env=None,
+                 preexec_fn=None):
         self.buffer = b""
         self.terminal = terminal
         if terminal:
             self.fd, slave = pty.openpty()
             fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
             self.proc = subprocess.Popen([PTREE, *args], stdout=slave,
-                                         stderr=subprocess.PIPE, env=env)
+                                         stderr=subprocess.PIPE, env=env,
+                                         preexec_fn=preexec_fn)
             os.close(slave)
         else:
             self.proc = subprocess.Popen([PTREE, *args], stdout=subprocess.PIPE,
-                                         stderr=subprocess.PIPE, env=env)
+                                         stderr=subprocess.PIPE, env=env,
+                                         preexec_fn=preexec_fn)
             self.fd = self.proc.stdout.fileno()
         case.addCleanup(self.close)
 

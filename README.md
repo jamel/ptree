@@ -35,6 +35,7 @@ ptree -f 'demo-server'     # match full command lines (extended regex)
 ptree --watch=1 -p 1234    # refresh every second
 ptree -l -p 1234           # one PID per line
 ptree -c -p 1234           # comma-separated PIDs
+ptree --stats -p 1234      # buffer memory statistics on stderr at exit
 ```
 
 On macOS, processes owned by other users, system services included, show `-`

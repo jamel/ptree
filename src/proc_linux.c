@@ -198,6 +198,9 @@ int proc_linux_open_at(const char *root, proc_backend_t **out,
 		return ENOMEM;
 	}
 
+	backend->dirents.tag = MEM_BACKEND_DIRENTS;
+	backend->file.tag = MEM_BACKEND_FILE;
+
 	int rv = buff_reserve(&backend->dirents, DIRENTS_SIZE);
 	if (rv != 0) {
 		free(backend);

@@ -25,6 +25,7 @@ static void test_opts_pid(void)
 	T_STREQ(opts.root_arg, "42");
 	T_EQ(opts.format, FORMAT_TREE);
 	T_EQ(opts.watch, 0);
+	T_EQ(opts.stats, 0);
 	T_EQ(opts.interval.tv_sec, 5);
 	T_EQ(opts.interval.tv_nsec, 0);
 	T_EQ(opts.use_filter, 0);
@@ -90,6 +91,18 @@ static void test_opts_parse_twice(void)
 	T_STREQ(second.root_arg, first.root_arg);
 }
 
+static void test_opts_stats(void)
+{
+	cli_opts_t opts;
+
+	parse(ARGV("--stats", "--watch", "-p", "42"), &opts);
+	T_EQ(opts.stats, 1);
+	T_EQ(opts.watch, 1);
+	T_EQ(opts.root, 42);
+	parse(ARGV("-p", "42"), &opts);
+	T_EQ(opts.stats, 0);
+}
+
 void opts_suite(void)
 {
 	T_RUN(test_opts_pid);
@@ -97,4 +110,5 @@ void opts_suite(void)
 	T_RUN(test_opts_watch_forms);
 	T_RUN(test_opts_filter);
 	T_RUN(test_opts_parse_twice);
+	T_RUN(test_opts_stats);
 }

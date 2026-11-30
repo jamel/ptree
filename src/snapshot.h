@@ -31,7 +31,9 @@ typedef struct {
 	buff_t commands; /* command lines, each NUL-terminated */
 } snapshot_t;
 
-/* Free every buffer and zero the snapshot. */
+/* Initialize an empty snapshot with buffer tags for memory accounting. */
+void snapshot_init(snapshot_t *snap);
+/* Free every buffer and restore the initialized state. */
 void snapshot_free(snapshot_t *snap);
 
 /* Fill keys from the table and sort them by PID: 0 or ENOMEM. */

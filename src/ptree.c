@@ -11,12 +11,15 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
+#include <fcntl.h>
 #include <locale.h>
 #include <regex.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/select.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -26,6 +29,80 @@
 #include "proc.h"
 #include "render.h"
 #include "snapshot.h"
+
+static volatile sig_atomic_t stop_signal;
+
+/* Record the first stop request and point stdout at /dev/null, so stdio can
+ * finish a write whose pipe reader is paused or gone. open, dup2 and close are
+ * async-signal-safe; cleanup and the report still run in main. */
+static void request_stop(int signum)
+{
+	if (stop_signal) {
+		return;
+	}
+
+	int saved_errno = errno;
+	stop_signal = signum;
+	int null = open("/dev/null", O_WRONLY);
+	if (null >= 0 && null != STDOUT_FILENO) {
+		dup2(null, STDOUT_FILENO);
+		close(null);
+	}
+	errno = saved_errno;
+}
+
+/* Stop through normal cleanup on these, leaving alone any the parent ignored.
+ * Without SA_RESTART, because POSIX leaves it implementation-defined whether
+ * pselect restarts and so sleeps through the request. */
+static int catch_stop_signals(sigset_t *signals)
+{
+	static const int signums[] = { SIGINT, SIGTERM, SIGPIPE };
+	size_t count = sizeof(signums) / sizeof(signums[0]);
+
+	sigemptyset(signals);
+	for (size_t i = 0; i < count; i++) {
+		sigaddset(signals, signums[i]);
+	}
+
+	struct sigaction action = {
+		.sa_handler = request_stop,
+		.sa_mask = *signals,
+	};
+	for (size_t i = 0; i < count; i++) {
+		struct sigaction inherited;
+		if (sigaction(signums[i], NULL, &inherited) != 0) {
+			return errno;
+		}
+		if (inherited.sa_handler == SIG_IGN) {
+			continue;
+		}
+		if (sigaction(signums[i], &action, NULL) != 0) {
+			return errno;
+		}
+	}
+	return 0;
+}
+
+/* Sleep for the interval unless a stop is requested first. */
+static int wait_interval(struct timespec interval, const sigset_t *signals)
+{
+	/* Block before checking the flag; pselect atomically unblocks while
+	 * waiting so a stop request cannot be slept through. */
+	sigset_t previous;
+	if (sigprocmask(SIG_BLOCK, signals, &previous) != 0) {
+		return errno;
+	}
+	int rv = 0;
+	if (!stop_signal &&
+	    pselect(0, NULL, NULL, NULL, &interval, &previous) < 0 &&
+	    errno != EINTR) {
+		rv = errno;
+	}
+	if (sigprocmask(SIG_SETMASK, &previous, NULL) != 0 && rv == 0) {
+		rv = errno;
+	}
+	return rv;
+}
 
 static void report(const char *what, int rv)
 {
@@ -106,6 +183,10 @@ int main(int argc, char **argv)
 		return 2;
 	}
 
+	if (opts.stats) {
+		mem_stats_init(1);
+	}
+
 	/* Send each frame in one write instead of one per line, so a terminal
      * never shows a refresh partly drawn. glibc ignores the size unless it is
      * given storage, and stdio still flushes that storage at exit. */
@@ -125,18 +206,24 @@ int main(int argc, char **argv)
 	}
 
 	/* Tree watch frames swap the two, keeping the last one for CPU deltas. */
-	snapshot_t snapshots[2] = { 0 };
+	snapshot_t snapshots[2];
+	snapshot_init(&snapshots[0]);
+	snapshot_init(&snapshots[1]);
 	snapshot_t *current = &snapshots[0];
 	snapshot_t *previous = &snapshots[1];
 	int history = opts.watch && opts.format == FORMAT_TREE;
 	proc_backend_t *backend = NULL;
 	proc_system_t sys;
 	view_t view;
-	buff_t frame = { 0 };
+	buff_t frame = { .tag = MEM_FRAME };
 	int result = 0;
+	sigset_t stop_signals;
 
-	int rv = proc_backend_open(&backend, &sys);
+	int rv = catch_stop_signals(&stop_signals);
 	if (rv != 0) {
+		report("sigaction", rv);
+		result = 1;
+	} else if ((rv = proc_backend_open(&backend, &sys)) != 0) {
 		report("proc_backend_open", rv);
 		result = 1;
 	} else {
@@ -147,22 +234,24 @@ int main(int argc, char **argv)
 		}
 	}
 
-	while (result == 0) {
+	while (result == 0 && !stop_signal) {
 		frame.len = 0;
 		result = print_snapshot(backend, &opts, &view, sys.name_max,
 					current, history ? previous : NULL,
 					&frame);
-		if (result == 0) {
+		if (result == 0 && !stop_signal) {
 			refresh(&frame, opts.watch && terminal, view.color,
 				display_locale);
 		}
 
-		if (fflush(stdout) != 0) {
+		/* A stop discards the rest of the frame, so a write it
+		 * interrupted is expected to fail. */
+		if (fflush(stdout) != 0 && !stop_signal) {
 			perror("stdout");
 			result = 1;
 		}
 
-		if (result != 0 || !opts.watch) {
+		if (result != 0 || !opts.watch || stop_signal) {
 			break;
 		}
 
@@ -172,13 +261,10 @@ int main(int argc, char **argv)
 			previous = last;
 		}
 
-		struct timespec remaining = opts.interval;
-		while (nanosleep(&remaining, &remaining) != 0) {
-			if (errno != EINTR) {
-				perror("nanosleep");
-				result = 1;
-				break;
-			}
+		rv = wait_interval(opts.interval, &stop_signals);
+		if (rv != 0) {
+			report("wait_interval", rv);
+			result = 1;
 		}
 	}
 
@@ -196,6 +282,18 @@ int main(int argc, char **argv)
 
 	if (opts.use_filter) {
 		regfree(&opts.filter);
+	}
+
+	if (opts.stats) {
+		mem_stats_print(stderr);
+		fflush(stderr);
+	}
+
+	if (stop_signal) {
+		/* Preserve the interrupted exit status after reporting. */
+		signal(stop_signal, SIG_DFL);
+		raise(stop_signal);
+		return 128 + stop_signal;
 	}
 
 	return result;

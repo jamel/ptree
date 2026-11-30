@@ -2,6 +2,17 @@
 
 #include "snapshot.h"
 
+void snapshot_init(snapshot_t *snap)
+{
+	*snap = (snapshot_t){
+		.table = { .tag = MEM_SNAPSHOT_TABLE },
+		.keys = { .tag = MEM_SNAPSHOT_KEYS },
+		.queue = { .tag = MEM_SNAPSHOT_QUEUE },
+		.stack = { .tag = MEM_SNAPSHOT_STACK },
+		.commands = { .tag = MEM_SNAPSHOT_COMMANDS },
+	};
+}
+
 void snapshot_free(snapshot_t *snap)
 {
 	buff_free(&snap->table);
@@ -9,7 +20,7 @@ void snapshot_free(snapshot_t *snap)
 	buff_free(&snap->queue);
 	buff_free(&snap->stack);
 	buff_free(&snap->commands);
-	*snap = (snapshot_t){ 0 };
+	snapshot_init(snap);
 }
 
 /* Move keys[root] down the max-heap keys[0..n) to where it belongs. */

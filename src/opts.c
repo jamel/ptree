@@ -38,6 +38,7 @@ parse_result_t parse_opts(int argc, char **argv, cli_opts_t *opts)
 		{ "pid", required_argument, NULL, 'p' },
 		{ "filter", required_argument, NULL, 'f' },
 		{ "watch", optional_argument, NULL, 'w' },
+		{ "stats", no_argument, NULL, 's' },
 		{ "version", no_argument, NULL, 'v' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 }
@@ -70,6 +71,9 @@ parse_result_t parse_opts(int argc, char **argv, cli_opts_t *opts)
 				interval_arg = argv[optind++];
 			}
 			break;
+		case 's':
+			opts->stats = 1;
+			break;
 		case 'v':
 			printf("ptree %s (%s, %s)\n"
 			       "Copyright (C) 2026 Sergey Polovko <sergey@polovko.me>\n"
@@ -93,6 +97,7 @@ parse_result_t parse_opts(int argc, char **argv, cli_opts_t *opts)
 			       "  -f, --filter <pattern>  Match full command lines using an extended regex.\n"
 			       "      --watch [interval]  Refresh every interval seconds (default: 5; Ctrl-C to stop).\n"
 			       "                         Tree CPU usage is measured between refreshes after the first sample.\n"
+			       "      --stats             Report buffer allocation counts, bytes, and peak capacity to stderr at exit.\n"
 			       "      --version           Display version information and exit.\n"
 			       "  -h, --help              Display this help and exit.\n",
 			       argv[0]);

@@ -19,6 +19,28 @@ static const proc_t roots_table[] = {
 
 #define ROOTS_N (sizeof(roots_table) / sizeof(*roots_table))
 
+static void test_snapshot_init_and_free_keep_tags(void)
+{
+	snapshot_t snap;
+	snapshot_init(&snap);
+
+	for (int i = 0; i < 2; i++) {
+		T_EQ(snap.table.tag, MEM_SNAPSHOT_TABLE);
+		T_EQ(snap.keys.tag, MEM_SNAPSHOT_KEYS);
+		T_EQ(snap.queue.tag, MEM_SNAPSHOT_QUEUE);
+		T_EQ(snap.stack.tag, MEM_SNAPSHOT_STACK);
+		T_EQ(snap.commands.tag, MEM_SNAPSHOT_COMMANDS);
+		T_CHECK(snap.procs == NULL);
+		T_EQ(snap.n, 0);
+		T_OK(buff_reserve(&snap.table, 1));
+		snap.procs = (proc_t *)snap.table.data;
+		snap.n = 1;
+		snapshot_free(&snap);
+		T_CHECK(snap.table.data == NULL);
+		T_EQ(snap.table.cap, 0);
+	}
+}
+
 /* Make snap an indexed table over procs with each parent found, as a scan. */
 static void scanned(proc_t *procs, size_t n, snapshot_t *snap)
 {
@@ -329,6 +351,7 @@ static void test_snapshot_select_none(void)
 
 void snapshot_suite(void)
 {
+	T_RUN(test_snapshot_init_and_free_keep_tags);
 	T_RUN(test_snapshot_index_keeps_scan_order);
 	T_RUN(test_snapshot_find);
 	T_RUN(test_snapshot_index_sorts_any_order);

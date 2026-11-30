@@ -18,6 +18,7 @@ typedef struct {
 	int use_filter;
 	regex_t filter;
 	int watch;
+	int stats;
 	struct timespec interval;
 } cli_opts_t;
 
