@@ -185,6 +185,49 @@ static void test_snapshot_select_repeated_pid(void)
 	snapshot_free(&snap);
 }
 
+/* Two processes that are each other's parent, as PID reuse during a scan can
+ * leave them. */
+static void test_snapshot_select_cycle(void)
+{
+	proc_t procs[] = {
+		{ .pid = 10, .ppid = 20, .matched = 1 },
+		{ .pid = 20, .ppid = 10 },
+	};
+	snapshot_t snap;
+	pid_t pids[2];
+
+	scanned(procs, 2, &snap);
+	T_OK(link_children(&snap, 0));
+	select_procs(&snap);
+	T_EQ(entry(&snap, 10)->selected, 1);
+	T_EQ(entry(&snap, 20)->selected, 1);
+	T_PIDS(pids, queued(&snap, pids), 10, 20);
+	snapshot_free(&snap);
+}
+
+/* Without a match, even processes an earlier selection chose are dropped. */
+static void test_snapshot_select_none(void)
+{
+	proc_t procs[ROOTS_N];
+	snapshot_t snap;
+
+	memcpy(procs, roots_table, sizeof(roots_table));
+	for (size_t i = 0; i < ROOTS_N; i++) {
+		procs[i].matched = 0;
+		procs[i].selected = 1;
+	}
+
+	scanned(procs, ROOTS_N, &snap);
+	T_OK(link_children(&snap, 0));
+	select_procs(&snap);
+	for (size_t i = 0; i < ROOTS_N; i++) {
+		T_EQ(procs[i].selected, 0);
+	}
+
+	T_EQ(snap.queue.len, 0);
+	snapshot_free(&snap);
+}
+
 void snapshot_suite(void)
 {
 	T_RUN(test_snapshot_sort_keeps_scan_order);
@@ -193,4 +236,6 @@ void snapshot_suite(void)
 	T_RUN(test_snapshot_link_orders);
 	T_RUN(test_snapshot_select);
 	T_RUN(test_snapshot_select_repeated_pid);
+	T_RUN(test_snapshot_select_cycle);
+	T_RUN(test_snapshot_select_none);
 }

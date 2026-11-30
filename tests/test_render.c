@@ -28,6 +28,21 @@ static const char *size_text(uint64_t bytes, char *text, size_t size)
 	return text;
 }
 
+static void test_render_view_widths(void)
+{
+	const proc_system_t small = { .ncores = 1, .pid_max = 10 };
+	const proc_system_t large = { .ncores = 16, .pid_max = 100000 };
+	view_t view;
+
+	view_init(FORMAT_TREE, 0, &large, &view);
+	T_EQ(view.pid_width, 5);
+	T_EQ(view.cpu_width, 6);
+
+	view_init(FORMAT_TREE, 0, &small, &view);
+	T_EQ(view.pid_width, 3);
+	T_EQ(view.cpu_width, 5);
+}
+
 static void test_render_sizes(void)
 {
 	static const struct {
@@ -500,6 +515,24 @@ static void test_render_highlight(void)
 	buff_free(&stripped);
 }
 
+static void test_render_control_characters(void)
+{
+	proc_t proc = { .pid = 10, .matched = 1 };
+	snapshot_t snap;
+	buff_t frame = { 0 };
+
+	fill(&proc, 1);
+	scan(&proc, 1, &snap);
+	set_command(&snap, 10, "a\tb\x7f", (command_name_t){ .end = 4 });
+	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame),
+		"    PID  %CPU   RSS COMMAND\n"
+		"     10  10.0  400K a?b?\n");
+	T_CONTAINS(print(FORMAT_TREE, 1, &snap, NULL, &frame),
+		   "\033[97ma?b?\033[0m\n");
+	snapshot_free(&snap);
+	buff_free(&frame);
+}
+
 /* CPU over a 100 s interval, with 800 as the maximum. */
 static void test_render_usage_color_thresholds(void)
 {
@@ -608,8 +641,92 @@ static void test_redraw_restores_caller_locale(void)
 	freelocale(caller);
 }
 
+#define CLEAR "\033[H\033[J"
+
+/* Redraw frame clipped to rows x cols, measuring characters in C.UTF-8, and
+ * return what reached the terminal: the caller frees it. */
+static char *draw(const char *frame, int rows, int cols, int color)
+{
+	locale_t display = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
+	char *text = NULL;
+	size_t size = 0;
+
+	T_CHECK(display != (locale_t)0);
+	FILE *out = open_memstream(&text, &size);
+	T_CHECK(out != NULL);
+
+	redraw(frame, rows, cols, color, display, out);
+	T_EQ(fclose(out), 0);
+	freelocale(display);
+
+	return text;
+}
+
+#define T_DRAW(frame, rows, cols, color, expected)              \
+	do {                                                    \
+		char *t_text_ = draw(frame, rows, cols, color); \
+		T_STREQ(t_text_, expected);                     \
+		free(t_text_);                                  \
+	} while (0)
+
+static void test_redraw_clips_rows(void)
+{
+	char frame[61];
+	char expected[sizeof(CLEAR) + 23 * 2 + 1];
+
+	for (size_t i = 0; i < 30; i++) {
+		memcpy(frame + 2 * i, "a\n", 2);
+	}
+
+	frame[60] = '\0';
+	strcpy(expected, CLEAR);
+	for (size_t i = 0; i < 23; i++) {
+		strcat(expected, "a\n");
+	}
+
+	strcat(expected, "a");
+	T_DRAW(frame, 24, 80, 0, expected);
+}
+
+/* A wrapped row counts against the rows, and a full row's own newline
+ * doesn't add a blank one. */
+static void test_redraw_wraps_columns(void)
+{
+	T_DRAW("abcdef", 24, 4, 0, CLEAR "abcd\nef");
+	T_DRAW("abcdefghi", 2, 4, 0, CLEAR "abcd\nefgh");
+	T_DRAW("abcd\nef", 24, 4, 0, CLEAR "abcd\nef");
+}
+
+static void test_redraw_wide_characters(void)
+{
+	T_DRAW("abc界", 24, 4, 0, CLEAR "abc\n界");
+	T_DRAW("界", 24, 1, 0, CLEAR "?");
+}
+
+/* An invalid byte shows as one column of '?'. */
+static void test_redraw_invalid_bytes(void)
+{
+	T_DRAW("a\377b", 24, 80, 0, CLEAR "a?b");
+	T_DRAW("\377abcd", 24, 4, 0, CLEAR "?abc\nd");
+}
+
+static void test_redraw_sgr_takes_no_columns(void)
+{
+	T_DRAW("\033[97mabcd\033[0m", 24, 4, 0, CLEAR "\033[97mabcd\033[0m");
+}
+
+/* Clipping drops the reset at the end of a styled field. */
+static void test_redraw_resets_color_when_clipped(void)
+{
+	const char *frame = "\033[97ma\nb\nc\033[0m\n";
+
+	T_DRAW(frame, 2, 80, 1, CLEAR "\033[97ma\nb\033[0m");
+	T_DRAW(frame, 2, 80, 0, CLEAR "\033[97ma\nb");
+}
+
 void render_suite(void)
 {
+	T_RUN(test_render_view_widths);
 	T_RUN(test_render_sizes);
 	T_RUN(test_render_usage_colors);
 	T_RUN(test_render_cpu_usage);
@@ -622,7 +739,14 @@ void render_suite(void)
 	T_RUN(test_render_cpu_after_empty_frame);
 	T_RUN(test_render_commands);
 	T_RUN(test_render_highlight);
+	T_RUN(test_render_control_characters);
 	T_RUN(test_render_usage_color_thresholds);
 	T_RUN(test_render_reused_frame_has_no_stale_text);
 	T_RUN(test_redraw_restores_caller_locale);
+	T_RUN(test_redraw_clips_rows);
+	T_RUN(test_redraw_wraps_columns);
+	T_RUN(test_redraw_wide_characters);
+	T_RUN(test_redraw_invalid_bytes);
+	T_RUN(test_redraw_sgr_takes_no_columns);
+	T_RUN(test_redraw_resets_color_when_clipped);
 }

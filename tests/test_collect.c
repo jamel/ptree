@@ -269,6 +269,17 @@ static void test_collect_root_and_descendants(void)
 	snapshot_free(&snap);
 }
 
+static void test_collect_empty_scan(void)
+{
+	snapshot_t snap = { 0 };
+
+	serve(NULL, 0);
+	T_OK(collect(fake_backend, 10, NULL, &snap));
+	T_EQ(snap.n, 0);
+	T_EQ(snap.matched, 0);
+	snapshot_free(&snap);
+}
+
 static void test_collect_without_match_keeps_table(void)
 {
 	fake_proc_t procs[4];
@@ -504,6 +515,7 @@ void collect_suite(void)
 	T_RUN(test_collect_name_unmatched);
 	T_RUN(test_collect_name_empty_arguments);
 	T_RUN(test_collect_root_and_descendants);
+	T_RUN(test_collect_empty_scan);
 	T_RUN(test_collect_without_match_keeps_table);
 	T_RUN(test_collect_filter_skips_self);
 	T_RUN(test_collect_filter_ignores_unreadable_and_empty);
