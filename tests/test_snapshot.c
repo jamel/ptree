@@ -196,6 +196,7 @@ static void test_snapshot_index_reuses_keys(void)
 	T_EQ(find_proc(&snap, 5), 0);
 	T_EQ(find_proc(&snap, 10), 1);
 	T_EQ(find_proc(&snap, 20), UINT32_MAX);
+	T_EQ(find_proc(&snap, 30), UINT32_MAX);
 	snapshot_free(&snap);
 }
 
