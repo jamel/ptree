@@ -7,7 +7,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "collect.h"
 #include "mem.h"
 #include "proc.h"
 #include "render.h"
@@ -111,6 +110,13 @@ int main(int argc, char **argv)
 		for (size_t i = 0; i < n && result == 0; i++) {
 			buff->len = 0;
 			result = proc_read_cmdline(backend, self.pid, &buff);
+			/* Join the arguments, as collect does. */
+			for (size_t j = 0; result == 0 && j < buff->len; j++) {
+				if (buff->data[j] == '\0') {
+					buff->data[j] = ' ';
+				}
+			}
+
 			if (result == 0 && color) {
 				find_command_name(buff->data, buff->len,
 						  self.comm, sys.name_max);

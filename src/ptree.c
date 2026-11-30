@@ -114,16 +114,14 @@ static void report(const char *what, int rv)
  * not. A watch frame without matches stays empty.
  */
 static int print_snapshot(proc_backend_t *backend, const cli_opts_t *opts,
-			  const view_t *view, size_t name_max,
-			  snapshot_t *current, const snapshot_t *previous,
-			  buff_t **frame)
+			  const view_t *view, snapshot_t *current,
+			  const snapshot_t *previous, buff_t **frame)
 {
 	const collect_query_t query = {
 		.root = opts->root,
 		.filter = opts->use_filter ? &opts->filter : NULL,
 		.self = getpid(),
 		.commands = view->format == FORMAT_TREE,
-		.name_max = name_max,
 	};
 	int rv = collect(backend, &query, current);
 	if (rv != 0) {
@@ -239,9 +237,8 @@ int main(int argc, char **argv)
 
 	while (result == 0 && !stop_signal) {
 		frame->len = 0;
-		result = print_snapshot(backend, &opts, &view, sys.name_max,
-					current, history ? previous : NULL,
-					&frame);
+		result = print_snapshot(backend, &opts, &view, current,
+					history ? previous : NULL, &frame);
 		if (result == 0 && !stop_signal) {
 			refresh(frame, opts.watch && terminal, view.color,
 				display_locale);

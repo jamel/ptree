@@ -21,6 +21,137 @@ static const proc_system_t sys = {
 	.name_max = 15,
 };
 
+#define LINUX_NAME_MAX 15
+#define MACOS_NAME_MAX 16
+
+/* Pick the name in a joined command line and show it in brackets in text. */
+static const char *pick(size_t name_max, const char *comm, const char *line,
+			buff_t **text)
+{
+	size_t len = strlen(line);
+	span_t name = find_command_name(line, len, comm, name_max);
+
+	T_OK(buff_reserve(text, len + 3));
+	buff_t *out = *text;
+	out->len = 0;
+	for (size_t i = 0; i <= len; i++) {
+		if (i == name.start) {
+			out->data[out->len++] = '[';
+		}
+
+		if (i == name.end) {
+			out->data[out->len++] = ']';
+		}
+
+		if (i < len) {
+			out->data[out->len++] = line[i];
+		}
+	}
+	out->data[out->len] = '\0';
+
+	return out->data;
+}
+
+static void test_render_name_basename(void)
+{
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
+
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", "sleep 60", &text), "[sleep] 60");
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", "/usr/bin/sleep 60", &text),
+		"/usr/bin/[sleep] 60");
+	T_STREQ(pick(LINUX_NAME_MAX, "my sleep",
+		     "/path with spaces/my sleep 60", &text),
+		"/path with spaces/[my sleep] 60");
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", "./sleep", &text), "./[sleep]");
+	buff_free(text);
+}
+
+/* As after `bash ./script.sh`, or a #! script on macOS. */
+static void test_render_name_interpreter(void)
+{
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
+
+	T_STREQ(pick(LINUX_NAME_MAX, "bash",
+		     "/usr/bin/bash ./some_other_script.sh", &text),
+		"/usr/bin/[bash] ./some_other_script.sh");
+	T_STREQ(pick(LINUX_NAME_MAX, "sh", "/bin/sh /tmp/sh", &text),
+		"/bin/[sh] /tmp/sh");
+	buff_free(text);
+}
+
+/* Linux names a #! script's process after the script, not its interpreter. */
+static void test_render_name_script(void)
+{
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
+
+	T_STREQ(pick(LINUX_NAME_MAX, "worker", "/bin/sh ./worker", &text),
+		"/bin/sh ./[worker]");
+	T_STREQ(pick(LINUX_NAME_MAX, "some_other_scri",
+		     "/usr/bin/bash ./some_other_script.sh", &text),
+		"/usr/bin/bash ./[some_other_script.sh]");
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", "runner sleep /bin/sleep", &text),
+		"runner [sleep] /bin/sleep");
+	buff_free(text);
+}
+
+static void test_render_name_truncated(void)
+{
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
+	const char *line = "runner 60 /tests/a-very-long-sleeper-name";
+	const char *expected = "runner 60 /tests/[a-very-long-sleeper-name]";
+
+	T_STREQ(pick(LINUX_NAME_MAX, "a-very-long-sle", line, &text), expected);
+	T_STREQ(pick(MACOS_NAME_MAX, "a-very-long-slee", line, &text),
+		expected);
+	T_STREQ(pick(LINUX_NAME_MAX, "a-very-long-sle",
+		     "runner a-very-long-sleeper/x", &text),
+		"[runner] a-very-long-sleeper/x");
+	buff_free(text);
+}
+
+static void test_render_name_whole_basename(void)
+{
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
+
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", "runner sleeper", &text),
+		"[runner] sleeper");
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", "runner mysleep", &text),
+		"[runner] mysleep");
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", "runner /bin/sleep.sh", &text),
+		"[runner] /bin/sleep.sh");
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", "runner sleep/", &text),
+		"[runner] sleep/");
+	buff_free(text);
+}
+
+/* Without comm, the first word's basename: a process may set its own. */
+static void test_render_name_unmatched(void)
+{
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
+
+	T_STREQ(pick(LINUX_NAME_MAX, "renamed", "/usr/bin/python3 server.py",
+		     &text),
+		"/usr/bin/[python3] server.py");
+	T_STREQ(pick(LINUX_NAME_MAX, "postgres", "postgres: checkpointer",
+		     &text),
+		"[postgres:] checkpointer");
+	T_STREQ(pick(LINUX_NAME_MAX, "sshd", "sshd: user@pts/0", &text),
+		"[sshd:] user@pts/0");
+	T_STREQ(pick(LINUX_NAME_MAX, "", "/bin/sleep  60", &text),
+		"/bin/[sleep]  60");
+	buff_free(text);
+}
+
+static void test_render_name_empty_arguments(void)
+{
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
+
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", "", &text), "[]");
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", " 60", &text), "[] 60");
+	T_STREQ(pick(LINUX_NAME_MAX, "sleep", " sleep", &text), " [sleep]");
+	buff_free(text);
+}
+
 static const char *size_text(uint64_t bytes, char *text, size_t size)
 {
 	format_size(text, size, bytes);
@@ -450,8 +581,7 @@ static void test_render_cpu_after_empty_frame(void)
 }
 
 /* Add a command line to snap as collect leaves it. */
-static void set_command(snapshot_t *snap, pid_t pid, const char *text,
-			span_t name)
+static void set_command(snapshot_t *snap, pid_t pid, const char *text)
 {
 	proc_t *proc = &snap->procs[find_proc(snap, pid)];
 	size_t len = strlen(text);
@@ -460,7 +590,6 @@ static void set_command(snapshot_t *snap, pid_t pid, const char *text,
 		.start = snap->commands->len,
 		.end = snap->commands->len + len,
 	};
-	proc->name = name;
 	T_OK(buff_reserve(&snap->commands, snap->commands->len + len + 1));
 	memcpy(snap->commands->data + snap->commands->len, text, len + 1);
 	snap->commands->len += len + 1;
@@ -468,18 +597,19 @@ static void set_command(snapshot_t *snap, pid_t pid, const char *text,
 
 /*
  * flat's roots with command lines: 5000 x's and " tail" (10), "short" (20),
- * none for 30 and 40, a newline (50), and "before" with "ore" as its name
- * (60).
+ * none for 30 and 40, a newline (50), and "/bin/sh ./before" for a process
+ * named before (60). The others are named process.
  */
 static void commands(proc_t procs[6], char *xs, snapshot_t *snap)
 {
 	flat(procs, snap);
 	memset(xs, 'x', 5000);
 	strcpy(xs + 5000, " tail");
-	set_command(snap, 10, xs, (span_t){ .end = 5000 });
-	set_command(snap, 20, "short", (span_t){ .end = 5 });
-	set_command(snap, 50, "line\nbreak", (span_t){ .end = 10 });
-	set_command(snap, 60, "before", (span_t){ .start = 3, .end = 6 });
+	set_command(snap, 10, xs);
+	set_command(snap, 20, "short");
+	set_command(snap, 50, "line\nbreak");
+	set_command(snap, 60, "/bin/sh ./before");
+	strcpy(snap->procs[find_proc(snap, 60)].comm, "before");
 }
 
 static void test_render_commands(void)
@@ -498,7 +628,7 @@ static void test_render_commands(void)
 		 "     30  10.0  400K [process]\n"
 		 "     40  11.0  400K [process]\n"
 		 "     50  10.0  400K line?break\n"
-		 "     60  10.0  400K before\n",
+		 "     60  10.0  400K /bin/sh ./before\n",
 		 xs);
 	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame), expected);
 	snapshot_free(&snap);
@@ -519,7 +649,9 @@ static void test_render_highlight(void)
 	const char *text = print(FORMAT_TREE, 1, &snap, NULL, &frame);
 	T_CONTAINS(text, "\033[97mshort\033[0m");
 	T_CONTAINS(text, "[\033[97mprocess\033[0m]");
-	T_CONTAINS(text, "\033[90mbef\033[97more\033[0m");
+	T_CONTAINS(text, "\033[97mxxxxx");
+	T_CONTAINS(text, "\033[0m tail\n");
+	T_CONTAINS(text, "\033[90m/bin/sh ./\033[97mbefore\033[0m\n");
 	T_STREQ(strip_sgr(text, &stripped), plain->data);
 	snapshot_free(&snap);
 	buff_free(plain);
@@ -535,7 +667,7 @@ static void test_render_control_characters(void)
 
 	fill(&proc, 1);
 	scan(&proc, 1, &snap);
-	set_command(&snap, 10, "a\tb\x7f", (span_t){ .end = 4 });
+	set_command(&snap, 10, "a\tb\x7f");
 	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame),
 		"    PID  %CPU   RSS COMMAND\n"
 		"     10  10.0  400K a?b?\n");
@@ -736,6 +868,13 @@ static void test_redraw_resets_color_when_clipped(void)
 
 void render_suite(void)
 {
+	T_RUN(test_render_name_basename);
+	T_RUN(test_render_name_interpreter);
+	T_RUN(test_render_name_script);
+	T_RUN(test_render_name_truncated);
+	T_RUN(test_render_name_whole_basename);
+	T_RUN(test_render_name_unmatched);
+	T_RUN(test_render_name_empty_arguments);
 	T_RUN(test_render_view_widths);
 	T_RUN(test_render_sizes);
 	T_RUN(test_render_usage_colors);

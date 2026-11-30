@@ -147,16 +147,20 @@ class TreeTests(unittest.TestCase):
 
     def test_terminal_command_highlights_basename_and_dims_path(self):
         """Highlight the command name and dim its directory path"""
-        for executable in ("/usr/bin/sleep", "sleep", "/path with spaces/my sleep"):
+        # The arguments are joined first, so in a path with spaces the name
+        # is the word matching the process name, sleep.
+        for executable, prefix in (("/usr/bin/sleep", "/usr/bin/"),
+                                   ("sleep", ""),
+                                   ("/path with spaces/my sleep",
+                                    "/path with spaces/my ")):
             with self.subTest(executable=executable):
                 proc = subprocess.Popen([executable, "60"], executable=SLEEP)
                 self.addCleanup(proc.wait, timeout=2)
                 self.addCleanup(proc.terminate)
                 output = self.run_terminal("-p", str(proc.pid), lines=2)
-                prefix, name = os.path.split(executable)
-                styled = "\x1b[97m" + name + "\x1b[0m 60"
+                styled = "\x1b[97msleep\x1b[0m 60"
                 if prefix:
-                    styled = "\x1b[90m" + prefix + "/" + styled
+                    styled = "\x1b[90m" + prefix + styled
                 self.assertTrue(output.endswith(styled + "\r\n"), repr(output))
                 self.assertEqual(self.rows(output)[0][3], executable + " 60")
 

@@ -35,7 +35,6 @@ typedef struct {
 	uint8_t walked : 1; /* queued by collect's walk, which visits each once */
 	/* in the snapshot's commands; empty when unread, empty or unreadable */
 	span_t cmdline;
-	span_t name; /* the part of the command line to highlight */
 	uint64_t utime_ns, stime_ns; /* CPU time */
 	uint64_t start_ns; /* start time, ns since boot */
 	uint64_t rss_bytes;

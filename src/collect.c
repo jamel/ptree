@@ -1,52 +1,9 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
-#include <string.h>
 #include <time.h>
 
 #include "collect.h"
-
-/* memchr() from the end, since macOS lacks GNU memrchr(). */
-static const char *rmemchr(const char *s, char c, size_t n)
-{
-	while (n > 0) {
-		n--;
-		if (s[n] == c) {
-			return s + n;
-		}
-	}
-
-	return NULL;
-}
-
-span_t find_command_name(const char *cmdline, size_t len, const char *comm,
-			 size_t name_max)
-{
-	span_t name = { 0 };
-	const size_t comm_len = strlen(comm);
-
-	for (size_t arg = 0; arg < len;) {
-		size_t end = arg + strnlen(cmdline + arg, len - arg);
-		const char *slash = rmemchr(cmdline + arg, '/', end - arg);
-		size_t base = slash ? (size_t)(slash - cmdline) + 1 : arg;
-
-		int matched =
-			comm_len > 0 && end - base >= comm_len &&
-			(end - base == comm_len || comm_len == name_max) &&
-			memcmp(cmdline + base, comm, comm_len) == 0;
-		if (matched) {
-			return (span_t){ .start = base, .end = end };
-		}
-
-		if (arg == 0) {
-			name = (span_t){ .start = base, .end = end };
-		}
-
-		arg = end + 1;
-	}
-
-	return name;
-}
 
 static void join_args(char *data, size_t n)
 {
@@ -93,9 +50,9 @@ static int scan(proc_backend_t *backend, const collect_query_t *query,
 }
 
 /* Append the command line to commands, joined and NUL-terminated, and point
- * cmdline (and name, when keeping) at it. Only ENOMEM is returned. */
-static int read_command(proc_backend_t *backend, const collect_query_t *query,
-			proc_t *proc, buff_t **commands)
+ * cmdline at it. Only ENOMEM is returned. */
+static int read_command(proc_backend_t *backend, proc_t *proc,
+			buff_t **commands)
 {
 	size_t start = (*commands)->len;
 
@@ -111,13 +68,6 @@ static int read_command(proc_backend_t *backend, const collect_query_t *query,
 
 	char *cmdline = (*commands)->data + start;
 	size_t len = (*commands)->len - start;
-	if (query->commands) {
-		/* NULs still separate the arguments here, so spaces in paths
-		 * are safe. */
-		proc->name = find_command_name(cmdline, len, proc->comm,
-					       query->name_max);
-	}
-
 	join_args(cmdline, len);
 	proc->cmdline = (span_t){
 		.start = start,
@@ -139,7 +89,7 @@ static int visit(proc_backend_t *backend, const collect_query_t *query,
 	}
 
 	size_t top = snap->commands->len;
-	int rv = read_command(backend, query, proc, &snap->commands);
+	int rv = read_command(backend, proc, &snap->commands);
 	if (rv != 0) {
 		return rv;
 	}
@@ -155,7 +105,6 @@ static int visit(proc_backend_t *backend, const collect_query_t *query,
 	if (!query->commands || !(inside || proc->matched)) {
 		snap->commands->len = top;
 		proc->cmdline = (span_t){ 0 };
-		proc->name = (span_t){ 0 };
 	}
 
 	return 0;

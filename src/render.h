@@ -27,11 +27,21 @@ typedef struct {
 	int pid_width;
 	int cpu_width;
 	int mem_width;
+	size_t name_max; /* the name length the OS truncates comm to */
 } view_t;
 
 /* Fix the output style and the column widths for the whole run. */
 void view_init(format_t format, int color, const proc_system_t *sys,
 	       view_t *view);
+
+/*
+ * Pick the part of a command line of len bytes, its arguments joined by
+ * spaces, to highlight: a word whose basename is comm, or else the first
+ * word's basename, when a process has renamed itself or set its own argv[0].
+ * The OS may truncate comm to name_max bytes.
+ */
+span_t find_command_name(const char *cmdline, size_t len, const char *comm,
+			 size_t name_max);
 
 /*
  * Append the selected processes to *frame, which may move as it grows: a tree

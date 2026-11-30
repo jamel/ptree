@@ -89,6 +89,7 @@ void view_init(format_t format, int color, const proc_system_t *sys,
 		.pid_width = snprintf(NULL, 0, "%d", sys->pid_max - 1),
 		.cpu_width = snprintf(NULL, 0, "%.1f", sys->ncores * 100.0),
 		.mem_width = (int)strlen("1023K"), /* widest below 1024T */
+		.name_max = sys->name_max,
 	};
 
 	if (view->pid_width < 3) {
@@ -126,6 +127,45 @@ static int print_text(const char *text, size_t n, buff_t **frame)
 	}
 
 	return buff_append(frame, text + start, n - start);
+}
+
+span_t find_command_name(const char *cmdline, size_t len, const char *comm,
+			 size_t name_max)
+{
+	const size_t comm_len = strlen(comm);
+
+	/* A word starts the line or follows a space; its basename follows its
+	 * last slash. */
+	for (size_t at = 0; comm_len > 0 && at + comm_len <= len; at++) {
+		if ((at > 0 && cmdline[at - 1] != ' ' &&
+		     cmdline[at - 1] != '/') ||
+		    memcmp(cmdline + at, comm, comm_len) != 0) {
+			continue;
+		}
+
+		/* A truncated comm names the rest of the basename too. */
+		size_t end = at + comm_len;
+		while (comm_len == name_max && end < len &&
+		       cmdline[end] != ' ' && cmdline[end] != '/') {
+			end++;
+		}
+
+		if (end == len || cmdline[end] == ' ') {
+			return (span_t){ .start = at, .end = end };
+		}
+	}
+
+	size_t end = 0;
+	while (end < len && cmdline[end] != ' ') {
+		end++;
+	}
+
+	size_t start = end;
+	while (start > 0 && cmdline[start - 1] != '/') {
+		start--;
+	}
+
+	return (span_t){ .start = start, .end = end };
 }
 
 /* Print a command, dimming what precedes its name and brightening the name. */
@@ -225,14 +265,19 @@ static int print_branches(const proc_t *procs, const size_t *ancestors,
 
 /* End a row with its command line, or [comm] when that is empty or
  * unreadable. */
-static int print_command_line(const snapshot_t *current, const proc_t *proc,
-			      int color, buff_t **frame)
+static int print_command_line(const view_t *view, const snapshot_t *current,
+			      const proc_t *proc, buff_t **frame)
 {
+	const int color = view->color;
 	const span_t cmdline = proc->cmdline;
 	if (cmdline.end > cmdline.start) {
-		int rv = print_command(current->commands->data + cmdline.start,
-				       cmdline.end - cmdline.start, proc->name,
-				       color, frame);
+		const char *command = current->commands->data + cmdline.start;
+		size_t n = cmdline.end - cmdline.start;
+		/* Only color shows the name. */
+		span_t name = color ? find_command_name(command, n, proc->comm,
+							view->name_max) :
+				      (span_t){ 0 };
+		int rv = print_command(command, n, name, color, frame);
 		if (rv != 0) {
 			return rv;
 		}
@@ -301,7 +346,7 @@ static int print_forest(const view_t *view, snapshot_t *current,
 			return rv;
 		}
 
-		rv = print_command_line(current, proc, color, frame);
+		rv = print_command_line(view, current, proc, frame);
 		if (rv != 0) {
 			return rv;
 		}

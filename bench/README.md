@@ -21,8 +21,9 @@ test; host load affects it.
   are excluded; the system values and the uptime are read before the timer
   starts. These are phase timings, not end-to-end process-monitor
   performance.
-- `commands`, `commands-color`: read the benchmark's actual command line N
-  times, including an 8 KiB argument, without/with command-name extraction.
+- `commands`, `commands-color`: read and join the benchmark's actual command
+  line N times, including an 8 KiB argument, without/with command-name
+  extraction.
 - `redraw`: redraw N small styled Unicode frames at 24x80 to `/dev/null`,
   including locale work. There is no terminal emulator cost.
 
