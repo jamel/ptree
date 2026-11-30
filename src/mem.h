@@ -1,8 +1,15 @@
 #pragma once
 
+#include <stdalign.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+
+/* A starting capacity for buffers whose size isn't known in advance, and the
+ * first step of growing an empty one. */
+#define BUFF_DEFAULT_CAP 4096
+/* The largest capacity, which keeps the whole allocation within 4 GiB. */
+#define BUFF_MAX_CAP ((size_t)UINT32_MAX - sizeof(buff_t))
 
 /* Buffer purposes with their report names, so neither can go without the
  * other. The first is zero, which unlabeled buffers get. */
@@ -29,26 +36,32 @@ typedef struct {
 	uint64_t current_bytes, peak_bytes;
 } mem_stats_t;
 
-/* Start a fresh accounting session. Call only when no buffers own storage. */
+/* Start a fresh accounting session. Call only when no buffers exist. */
 void mem_stats_init(int enabled);
 const mem_stats_t *mem_stats_get(mem_tag_t tag);
 /* Print active purposes and totals, with bytes based on capacity, not length. */
 void mem_stats_print(FILE *out);
 
-/* Growable storage. The owner frees data and may reuse its capacity. */
+/*
+ * Growable storage, allocated in one piece with its header. Growing may move
+ * it, so the functions that grow take the owner's pointer and update it.
+ */
 typedef struct {
-	char *data;
-	size_t len, cap;
+	uint32_t len, cap;
 	mem_tag_t tag;
+	alignas(max_align_t) char data[]; /* cap bytes, aligned for any type */
 } buff_t;
 
-/* Make room for at least size bytes: 0, or ENOMEM with buff unchanged. */
-int buff_reserve(buff_t *buff, size_t size);
-/* Free data and zero its pointer, length and capacity, preserving the tag. */
+/* An empty buffer for tag with room for cap bytes, or NULL when out of memory
+ * or cap is over BUFF_MAX_CAP. */
+buff_t *buff_new(mem_tag_t tag, size_t cap);
+/* Make room for at least size bytes: 0, or ENOMEM with *buff unchanged. */
+int buff_reserve(buff_t **buff, size_t size);
+/* Free buff, which may be NULL. */
 void buff_free(buff_t *buff);
 /* Append n bytes, keeping data NUL-terminated: 0 or ENOMEM. */
-int buff_append(buff_t *buff, const char *data, size_t n);
+int buff_append(buff_t **buff, const char *data, size_t n);
 /* Append printf output, keeping data NUL-terminated: 0, ENOMEM, or the errno
  * of a failed vsnprintf. */
-int buff_printf(buff_t *buff, const char *fmt, ...)
+int buff_printf(buff_t **buff, const char *fmt, ...)
 	__attribute__((format(printf, 2, 3)));

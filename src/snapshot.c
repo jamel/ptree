@@ -1,26 +1,35 @@
+#include <errno.h>
 #include <stdint.h>
 
 #include "snapshot.h"
 
-void snapshot_init(snapshot_t *snap)
+int snapshot_init(snapshot_t *snap)
 {
 	*snap = (snapshot_t){
-		.table = { .tag = MEM_SNAPSHOT_TABLE },
-		.keys = { .tag = MEM_SNAPSHOT_KEYS },
-		.queue = { .tag = MEM_SNAPSHOT_QUEUE },
-		.stack = { .tag = MEM_SNAPSHOT_STACK },
-		.commands = { .tag = MEM_SNAPSHOT_COMMANDS },
+		.table = buff_new(MEM_SNAPSHOT_TABLE, BUFF_DEFAULT_CAP),
+		.keys = buff_new(MEM_SNAPSHOT_KEYS, BUFF_DEFAULT_CAP),
+		.queue = buff_new(MEM_SNAPSHOT_QUEUE, BUFF_DEFAULT_CAP),
+		.stack = buff_new(MEM_SNAPSHOT_STACK, BUFF_DEFAULT_CAP),
+		.commands = buff_new(MEM_SNAPSHOT_COMMANDS, BUFF_DEFAULT_CAP),
 	};
+
+	if (!snap->table || !snap->keys || !snap->queue || !snap->stack ||
+	    !snap->commands) {
+		snapshot_free(snap);
+		return ENOMEM;
+	}
+
+	return 0;
 }
 
 void snapshot_free(snapshot_t *snap)
 {
-	buff_free(&snap->table);
-	buff_free(&snap->keys);
-	buff_free(&snap->queue);
-	buff_free(&snap->stack);
-	buff_free(&snap->commands);
-	snapshot_init(snap);
+	buff_free(snap->table);
+	buff_free(snap->keys);
+	buff_free(snap->queue);
+	buff_free(snap->stack);
+	buff_free(snap->commands);
+	*snap = (snapshot_t){ 0 };
 }
 
 /* Move keys[root] down the max-heap keys[0..n) to where it belongs. */
@@ -71,12 +80,12 @@ int index_procs(snapshot_t *snap)
 		return rv;
 	}
 
-	pid_key_t *keys = (pid_key_t *)snap->keys.data;
+	pid_key_t *keys = (pid_key_t *)snap->keys->data;
 	for (size_t i = 0; i < snap->n; i++) {
 		keys[i] = (pid_key_t){ .pid = snap->procs[i].pid, .index = i };
 	}
 
-	snap->keys.len = snap->n * sizeof(*keys);
+	snap->keys->len = snap->n * sizeof(*keys);
 	sort_keys(keys, snap->n);
 
 	return 0;
@@ -84,7 +93,7 @@ int index_procs(snapshot_t *snap)
 
 uint32_t find_proc(const snapshot_t *snap, pid_t pid)
 {
-	const pid_key_t *keys = (const pid_key_t *)snap->keys.data;
+	const pid_key_t *keys = (const pid_key_t *)snap->keys->data;
 	size_t low = 0, high = snap->n;
 
 	while (low < high) {
@@ -121,9 +130,9 @@ int link_children(snapshot_t *snap, int scan_order)
 		return rv;
 	}
 
-	const pid_key_t *keys = (const pid_key_t *)snap->keys.data;
-	size_t *queue = (size_t *)snap->queue.data;
-	snap->queue.len = n * sizeof(*queue);
+	const pid_key_t *keys = (const pid_key_t *)snap->keys->data;
+	size_t *queue = (size_t *)snap->queue->data;
+	snap->queue->len = n * sizeof(*queue);
 	for (size_t i = 0; i < n; i++) {
 		queue[i] = scan_order ? i : keys[i].index;
 		procs[i].child = UINT32_MAX;
@@ -146,7 +155,7 @@ int link_children(snapshot_t *snap, int scan_order)
 void select_procs(snapshot_t *snap)
 {
 	proc_t *procs = snap->procs;
-	size_t *queue = (size_t *)snap->queue.data;
+	size_t *queue = (size_t *)snap->queue->data;
 	size_t head = 0, tail = 0;
 
 	for (size_t i = 0; i < snap->n; i++) {
@@ -168,5 +177,5 @@ void select_procs(snapshot_t *snap)
 		}
 	}
 
-	snap->queue.len = tail * sizeof(*queue);
+	snap->queue->len = tail * sizeof(*queue);
 }

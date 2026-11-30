@@ -65,108 +65,145 @@ void mem_stats_print(FILE *out)
 	print_stats_row(out, "total", &total);
 }
 
-/* Grow by doubling so repeated growth stays cheap. */
-int buff_reserve(buff_t *buff, size_t size)
+/* Count bytes more in use by tag's buffers, raising the peaks they reach. */
+static void count_growth(mem_stats_t *stats, size_t bytes)
 {
-	if (size <= buff->cap) {
+	stats->current_bytes += bytes;
+	if (stats->current_bytes > stats->peak_bytes) {
+		stats->peak_bytes = stats->current_bytes;
+	}
+
+	total_current_bytes += bytes;
+	if (total_current_bytes > total_peak_bytes) {
+		total_peak_bytes = total_current_bytes;
+	}
+}
+
+buff_t *buff_new(mem_tag_t tag, size_t cap)
+{
+	if (cap > BUFF_MAX_CAP) {
+		return NULL;
+	}
+
+	buff_t *buff = malloc(sizeof(*buff) + cap);
+	if (!buff) {
+		return NULL;
+	}
+
+	buff->len = 0;
+	buff->cap = (uint32_t)cap;
+	buff->tag = tag;
+
+	if (stats_enabled) {
+		mem_stats_t *stats = &counters[tag];
+		stats->alloc_count++;
+		stats->alloc_bytes += cap;
+		count_growth(stats, cap);
+	}
+
+	return buff;
+}
+
+/* Grow by doubling so repeated growth stays cheap. */
+int buff_reserve(buff_t **buff, size_t size)
+{
+	const size_t old_cap = (*buff)->cap;
+	if (size <= old_cap) {
 		return 0;
 	}
 
-	size_t cap = buff->cap ? buff->cap : 4096;
-	while (cap < size) {
-		cap *= 2;
+	if (size > BUFF_MAX_CAP) {
+		return ENOMEM;
 	}
 
-	char *data = realloc(buff->data, cap);
-	if (!data) {
+	size_t cap = old_cap ? old_cap : BUFF_DEFAULT_CAP;
+	while (cap < size) {
+		cap = cap > BUFF_MAX_CAP / 2 ? BUFF_MAX_CAP : cap * 2;
+	}
+
+	buff_t *grown = realloc(*buff, sizeof(*grown) + cap);
+	if (!grown) {
 		return ENOMEM;
 	}
 
 	if (stats_enabled) {
-		mem_stats_t *stats = &counters[buff->tag];
-		if (buff->cap) {
-			stats->realloc_count++;
-			stats->realloc_bytes += cap - buff->cap;
-		} else {
-			stats->alloc_count++;
-			stats->alloc_bytes += cap;
-		}
-		stats->current_bytes += cap - buff->cap;
-		if (stats->current_bytes > stats->peak_bytes) {
-			stats->peak_bytes = stats->current_bytes;
-		}
-		total_current_bytes += cap - buff->cap;
-		if (total_current_bytes > total_peak_bytes) {
-			total_peak_bytes = total_current_bytes;
-		}
+		mem_stats_t *stats = &counters[grown->tag];
+		stats->realloc_count++;
+		stats->realloc_bytes += cap - old_cap;
+		count_growth(stats, cap - old_cap);
 	}
 
-	buff->data = data;
-	buff->cap = cap;
+	grown->cap = (uint32_t)cap;
+	*buff = grown;
 
 	return 0;
 }
 
 void buff_free(buff_t *buff)
 {
-	if (stats_enabled && buff->data) {
+	if (!buff) {
+		return;
+	}
+
+	if (stats_enabled) {
 		mem_stats_t *stats = &counters[buff->tag];
 		stats->free_count++;
 		stats->free_bytes += buff->cap;
 		stats->current_bytes -= buff->cap;
 		total_current_bytes -= buff->cap;
 	}
-	free(buff->data);
-	*buff = (buff_t){ .tag = buff->tag };
+
+	free(buff);
 }
 
-int buff_append(buff_t *buff, const char *data, size_t n)
+int buff_append(buff_t **buff, const char *data, size_t n)
 {
-	int rv = buff_reserve(buff, buff->len + n + 1);
+	int rv = buff_reserve(buff, (*buff)->len + n + 1);
 	if (rv != 0) {
 		return rv;
 	}
 
-	memcpy(buff->data + buff->len, data, n);
-	buff->len += n;
-	buff->data[buff->len] = '\0';
+	buff_t *out = *buff;
+	memcpy(out->data + out->len, data, n);
+	out->len += n;
+	out->data[out->len] = '\0';
 
 	return 0;
 }
 
 /* Format into the spare capacity, and again after growing if it didn't fit. */
-int buff_printf(buff_t *buff, const char *fmt, ...)
+int buff_printf(buff_t **buff, const char *fmt, ...)
 {
-	int rv = buff_reserve(buff, buff->len + 1);
+	int rv = buff_reserve(buff, (*buff)->len + 1);
 	if (rv != 0) {
 		return rv;
 	}
 
+	buff_t *out = *buff;
 	va_list args;
 	va_start(args, fmt);
-	int n = vsnprintf(buff->data + buff->len, buff->cap - buff->len, fmt,
-			  args);
+	int n = vsnprintf(out->data + out->len, out->cap - out->len, fmt, args);
 	va_end(args);
 
 	if (n < 0) {
-		buff->data[buff->len] = '\0';
+		out->data[out->len] = '\0';
 		return errno;
 	}
 
-	if ((size_t)n >= buff->cap - buff->len) {
-		rv = buff_reserve(buff, buff->len + (size_t)n + 1);
+	if ((size_t)n >= out->cap - out->len) {
+		rv = buff_reserve(buff, out->len + (size_t)n + 1);
+		out = *buff;
 		if (rv != 0) {
-			buff->data[buff->len] = '\0';
+			out->data[out->len] = '\0';
 			return rv;
 		}
 
 		va_start(args, fmt);
-		vsnprintf(buff->data + buff->len, buff->cap - buff->len, fmt,
-			  args);
+		vsnprintf(out->data + out->len, out->cap - out->len, fmt, args);
 		va_end(args);
 	}
 
-	buff->len += (size_t)n;
+	out->len += (uint32_t)n;
 
 	return 0;
 }

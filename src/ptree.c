@@ -110,13 +110,13 @@ static void report(const char *what, int rv)
 }
 
 /*
- * Collect one frame and render it into frame: 0, or 1 after reporting why
+ * Collect one frame and render it into *frame: 0, or 1 after reporting why
  * not. A watch frame without matches stays empty.
  */
 static int print_snapshot(proc_backend_t *backend, const cli_opts_t *opts,
 			  const view_t *view, size_t name_max,
 			  snapshot_t *current, const snapshot_t *previous,
-			  buff_t *frame)
+			  buff_t **frame)
 {
 	int rv = collect(backend, opts->root,
 			 opts->use_filter ? &opts->filter : NULL, current);
@@ -206,22 +206,27 @@ int main(int argc, char **argv)
 	}
 
 	/* Tree watch frames swap the two, keeping the last one for CPU deltas. */
-	snapshot_t snapshots[2];
-	snapshot_init(&snapshots[0]);
-	snapshot_init(&snapshots[1]);
+	snapshot_t snapshots[2] = { 0 };
 	snapshot_t *current = &snapshots[0];
 	snapshot_t *previous = &snapshots[1];
 	int history = opts.watch && opts.format == FORMAT_TREE;
 	proc_backend_t *backend = NULL;
 	proc_system_t sys;
 	view_t view;
-	buff_t frame = { .tag = MEM_FRAME };
+	buff_t *frame = NULL;
 	int result = 0;
 	sigset_t stop_signals;
 
 	int rv = catch_stop_signals(&stop_signals);
 	if (rv != 0) {
 		report("sigaction", rv);
+		result = 1;
+	} else if ((rv = snapshot_init(&snapshots[0])) != 0 ||
+		   (rv = snapshot_init(&snapshots[1])) != 0) {
+		report("snapshot_init", rv);
+		result = 1;
+	} else if (!(frame = buff_new(MEM_FRAME, BUFF_DEFAULT_CAP))) {
+		report("buff_new", ENOMEM);
 		result = 1;
 	} else if ((rv = proc_backend_open(&backend, &sys)) != 0) {
 		report("proc_backend_open", rv);
@@ -235,12 +240,12 @@ int main(int argc, char **argv)
 	}
 
 	while (result == 0 && !stop_signal) {
-		frame.len = 0;
+		frame->len = 0;
 		result = print_snapshot(backend, &opts, &view, sys.name_max,
 					current, history ? previous : NULL,
 					&frame);
 		if (result == 0 && !stop_signal) {
-			refresh(&frame, opts.watch && terminal, view.color,
+			refresh(frame, opts.watch && terminal, view.color,
 				display_locale);
 		}
 
@@ -268,7 +273,7 @@ int main(int argc, char **argv)
 		}
 	}
 
-	buff_free(&frame);
+	buff_free(frame);
 	snapshot_free(&snapshots[0]);
 	snapshot_free(&snapshots[1]);
 

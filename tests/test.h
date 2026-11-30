@@ -21,6 +21,8 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "mem.h"
+
 /* Read the optional test name from the command line. */
 void t_init(int argc, char **argv);
 /* Print the summary: returns 0, or 1 if the requested test name matched
@@ -168,3 +170,6 @@ char *t_tmpdir(void);
  * directory is fine. Removal errors abort the test.
  */
 void t_tmpdir_free(char *dir);
+
+/* buff_new for tests: running out of memory aborts the test. */
+buff_t *t_buff_new(mem_tag_t tag, size_t cap);

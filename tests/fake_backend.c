@@ -47,7 +47,7 @@ int proc_scan_next(proc_backend_t *backend, proc_t *proc)
 	return 0;
 }
 
-int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out)
+int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t **out)
 {
 	backend->cmdline_reads++;
 
@@ -66,19 +66,20 @@ int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out)
 			return entry->cmdline_error;
 		}
 
-		rv = buff_reserve(out, out->len + entry->cmdline_len + 1);
+		rv = buff_reserve(out, (*out)->len + entry->cmdline_len + 1);
 		if (rv != 0) {
 			return rv;
 		}
 
 		/* An entry left zeroed has an empty command line. */
+		buff_t *buff = *out;
 		if (entry->cmdline_len) {
-			memcpy(out->data + out->len, entry->cmdline,
+			memcpy(buff->data + buff->len, entry->cmdline,
 			       entry->cmdline_len);
 		}
 
-		out->len += entry->cmdline_len;
-		out->data[out->len] = '\0';
+		buff->len += entry->cmdline_len;
+		buff->data[buff->len] = '\0';
 
 		return 0;
 	}

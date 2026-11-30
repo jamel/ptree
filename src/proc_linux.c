@@ -23,51 +23,51 @@
 
 struct proc_backend {
 	int root_fd;
-	buff_t dirents; /* len is how much getdents64 filled */
+	buff_t *dirents; /* len is how much getdents64 filled */
 	size_t dirent_pos;
-	buff_t file;
+	buff_t *file;
 	uint64_t ns_per_tick;
 	uint64_t page_size;
 };
 
-/* Append the whole file at path under root_fd to buff, NUL-terminated. On
- * failure buff->len is unchanged. */
-static int read_file_at(int root_fd, const char *path, buff_t *buff)
+/* Append the whole file at path under root_fd to *buff, NUL-terminated. On
+ * failure (*buff)->len is unchanged. */
+static int read_file_at(int root_fd, const char *path, buff_t **buff)
 {
 	int fd = openat(root_fd, path, O_RDONLY | O_CLOEXEC);
 	if (fd < 0) {
 		return errno;
 	}
 
-	size_t start = buff->len;
+	size_t start = (*buff)->len;
 	ssize_t count;
 
 	for (;;) {
 		/* one byte and the NUL */
-		int rv = buff_reserve(buff, buff->len + 2);
+		int rv = buff_reserve(buff, (*buff)->len + 2);
 		if (rv != 0) {
 			close(fd);
-			buff->len = start;
+			(*buff)->len = start;
 			return rv;
 		}
 
-		count = read(fd, buff->data + buff->len,
-			     buff->cap - buff->len - 1);
+		buff_t *out = *buff;
+		count = read(fd, out->data + out->len, out->cap - out->len - 1);
 		if (count <= 0) {
 			break;
 		}
 
-		buff->len += (size_t)count;
+		out->len += (uint32_t)count;
 	}
 
 	int rv = count < 0 ? errno : 0;
 	close(fd);
 	if (rv != 0) {
-		buff->len = start;
+		(*buff)->len = start;
 		return rv;
 	}
 
-	buff->data[buff->len] = '\0';
+	(*buff)->data[(*buff)->len] = '\0';
 
 	return 0;
 }
@@ -132,14 +132,14 @@ static int read_stat(proc_backend_t *backend, pid_t pid, proc_t *proc)
 {
 	char path[32];
 	snprintf(path, sizeof(path), "%d/stat", (int)pid);
-	backend->file.len = 0;
+	backend->file->len = 0;
 
 	int rv = read_file_at(backend->root_fd, path, &backend->file);
 	if (rv != 0) {
 		return rv;
 	}
 
-	rv = proc_linux_parse_stat(backend->file.data, backend->ns_per_tick,
+	rv = proc_linux_parse_stat(backend->file->data, backend->ns_per_tick,
 				   backend->page_size, proc);
 	if (rv != 0) {
 		return rv;
@@ -168,7 +168,7 @@ static int is_all_digits(const char *s)
 /* pid_max is the value where PID allocation wraps. */
 static int read_pid_max(proc_backend_t *backend, int *pid_max)
 {
-	backend->file.len = 0;
+	backend->file->len = 0;
 
 	int rv = read_file_at(backend->root_fd, "sys/kernel/pid_max",
 			      &backend->file);
@@ -176,7 +176,7 @@ static int read_pid_max(proc_backend_t *backend, int *pid_max)
 		return rv;
 	}
 
-	if (sscanf(backend->file.data, "%d", pid_max) != 1 || *pid_max <= 1) {
+	if (sscanf(backend->file->data, "%d", pid_max) != 1 || *pid_max <= 1) {
 		return EIO;
 	}
 
@@ -198,19 +198,20 @@ int proc_linux_open_at(const char *root, proc_backend_t **out,
 		return ENOMEM;
 	}
 
-	backend->dirents.tag = MEM_BACKEND_DIRENTS;
-	backend->file.tag = MEM_BACKEND_FILE;
-
-	int rv = buff_reserve(&backend->dirents, DIRENTS_SIZE);
-	if (rv != 0) {
-		free(backend);
-		return rv;
+	backend->dirents = buff_new(MEM_BACKEND_DIRENTS, DIRENTS_SIZE);
+	backend->file = buff_new(MEM_BACKEND_FILE, BUFF_DEFAULT_CAP);
+	int rv = backend->dirents && backend->file ? 0 : ENOMEM;
+	if (rv == 0) {
+		backend->root_fd =
+			open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+		if (backend->root_fd < 0) {
+			rv = errno;
+		}
 	}
 
-	backend->root_fd = open(root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-	if (backend->root_fd < 0) {
-		rv = errno;
-		buff_free(&backend->dirents);
+	if (rv != 0) {
+		buff_free(backend->dirents);
+		buff_free(backend->file);
 		free(backend);
 		return rv;
 	}
@@ -243,8 +244,8 @@ int proc_backend_open(proc_backend_t **out, proc_system_t *sys)
 void proc_backend_close(proc_backend_t *backend)
 {
 	close(backend->root_fd);
-	buff_free(&backend->dirents);
-	buff_free(&backend->file);
+	buff_free(backend->dirents);
+	buff_free(backend->file);
 	free(backend);
 }
 
@@ -254,7 +255,7 @@ int proc_scan_start(proc_backend_t *backend)
 		return errno;
 	}
 
-	backend->dirents.len = 0;
+	backend->dirents->len = 0;
 	backend->dirent_pos = 0;
 
 	return 0;
@@ -264,7 +265,7 @@ int proc_scan_start(proc_backend_t *backend)
 static int fill_dirents(proc_backend_t *backend)
 {
 	long count = syscall(SYS_getdents64, backend->root_fd,
-			     backend->dirents.data, backend->dirents.cap);
+			     backend->dirents->data, backend->dirents->cap);
 	if (count < 0) {
 		return errno;
 	}
@@ -273,7 +274,7 @@ static int fill_dirents(proc_backend_t *backend)
 		return ENOENT;
 	}
 
-	backend->dirents.len = (size_t)count;
+	backend->dirents->len = (uint32_t)count;
 	backend->dirent_pos = 0;
 
 	return 0;
@@ -284,8 +285,8 @@ int proc_scan_next(proc_backend_t *backend, proc_t *proc)
 	/* Skip entries that aren't processes, and processes that have gone. */
 	for (;;) {
 		const char *name;
-		int rv = proc_linux_next_dirent(backend->dirents.data,
-						backend->dirents.len,
+		int rv = proc_linux_next_dirent(backend->dirents->data,
+						backend->dirents->len,
 						&backend->dirent_pos, &name);
 		if (rv == ENOENT) {
 			rv = fill_dirents(backend);
@@ -307,19 +308,20 @@ int proc_scan_next(proc_backend_t *backend, proc_t *proc)
 	}
 }
 
-int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out)
+int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t **out)
 {
 	char path[32];
 	snprintf(path, sizeof(path), "%d/cmdline", (int)pid);
-	size_t start = out->len;
+	size_t start = (*out)->len;
 
 	int rv = read_file_at(backend->root_fd, path, out);
 	if (rv != 0) {
 		return rv;
 	}
 
-	if (out->len > start && out->data[out->len - 1] == '\0') {
-		out->len--;
+	buff_t *buff = *out;
+	if (buff->len > start && buff->data[buff->len - 1] == '\0') {
+		buff->len--;
 	}
 
 	return 0;
@@ -327,14 +329,14 @@ int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out)
 
 int proc_uptime(proc_backend_t *backend, double *seconds)
 {
-	backend->file.len = 0;
+	backend->file->len = 0;
 
 	int rv = read_file_at(backend->root_fd, "uptime", &backend->file);
 	if (rv != 0) {
 		return rv;
 	}
 
-	if (sscanf(backend->file.data, "%lf", seconds) != 1) {
+	if (sscanf(backend->file->data, "%lf", seconds) != 1) {
 		return EIO;
 	}
 

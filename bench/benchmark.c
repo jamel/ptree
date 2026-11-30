@@ -52,20 +52,26 @@ int main(int argc, char **argv)
 		old[i] = procs[i];
 	}
 
-	snapshot_t current = {
-		.procs = procs,
-		.n = n,
-		.sampled_at = { .tv_sec = 2 },
-	};
-	snapshot_t previous = {
-		.procs = old,
-		.n = n,
-		.sampled_at = { .tv_sec = 1 },
-	};
+	snapshot_t current;
+	snapshot_t previous;
+	if (snapshot_init(&current) != 0 || snapshot_init(&previous) != 0) {
+		return 1;
+	}
+
+	current.procs = procs;
+	current.n = n;
+	current.sampled_at = (struct timespec){ .tv_sec = 2 };
+	previous.procs = old;
+	previous.n = n;
+	previous.sampled_at = (struct timespec){ .tv_sec = 1 };
 
 	proc_t self = { .pid = getpid() };
-	buff_t buff = { 0 };
-	buff_t frame = { 0 };
+	buff_t *buff = buff_new(MEM_UNTAGGED, BUFF_DEFAULT_CAP);
+	buff_t *frame = buff_new(MEM_FRAME, BUFF_DEFAULT_CAP);
+	if (!buff || !frame) {
+		return 1;
+	}
+
 	strcpy(self.comm, "benchmark");
 
 	proc_backend_t *backend;
@@ -103,11 +109,11 @@ int main(int argc, char **argv)
 	if (commands) {
 		int color = strcmp(mode, "commands-color") == 0;
 		for (size_t i = 0; i < n && result == 0; i++) {
-			buff.len = 0;
+			buff->len = 0;
 			result = proc_read_cmdline(backend, self.pid, &buff);
 			if (result == 0 && color) {
-				find_command_name(&buff, self.comm,
-						  sys.name_max);
+				find_command_name(buff->data, buff->len,
+						  self.comm, sys.name_max);
 			}
 		}
 	} else if (display) {
@@ -138,7 +144,7 @@ int main(int argc, char **argv)
 		}
 
 		if (result == 0) {
-			fwrite(frame.data, 1, frame.len, sink);
+			fwrite(frame->data, 1, frame->len, sink);
 		}
 	} else {
 		result = 2;
@@ -155,8 +161,8 @@ int main(int argc, char **argv)
 	fprintf(stderr, "%.6f\n", milliseconds(start, end));
 
 	fclose(sink);
-	buff_free(&buff);
-	buff_free(&frame);
+	buff_free(buff);
+	buff_free(frame);
 	snapshot_free(&current);
 	snapshot_free(&previous);
 	proc_backend_close(backend);

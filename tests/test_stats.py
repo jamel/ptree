@@ -105,10 +105,10 @@ class StatsTests(unittest.TestCase):
         return rows
 
     @staticmethod
-    def purposes(tree):
-        names = {"frame", "snapshot.table", "snapshot.keys", "snapshot.queue"}
-        if tree:
-            names.update({"snapshot.stack", "snapshot.commands"})
+    def purposes():
+        """Every buffer is allocated up front, whether or not it is used"""
+        names = {"frame", "snapshot.table", "snapshot.keys", "snapshot.queue",
+                 "snapshot.stack", "snapshot.commands"}
         if sys.platform == "darwin":
             names.add("backend.procs")
         else:
@@ -127,7 +127,7 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, plain.stdout)
         rows = self.report(result.stderr)
-        self.assertEqual(set(rows), self.purposes(tree=False))
+        self.assertEqual(set(rows), self.purposes())
         self.assertEqual(rows["frame"]["allocs"], 1)
         self.assertEqual(rows["frame"]["peak_bytes"], 4096)
 
@@ -136,7 +136,7 @@ class StatsTests(unittest.TestCase):
         result = subprocess.run([PTREE, "--stats", "-p", str(self.root.pid)],
                                 capture_output=True, text=True, timeout=3)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(set(self.report(result.stderr)), self.purposes(tree=True))
+        self.assertEqual(set(self.report(result.stderr)), self.purposes())
 
     def test_runtime_error_still_reports_after_cleanup(self):
         """Print balanced statistics even when the requested PID is missing"""
@@ -147,7 +147,7 @@ class StatsTests(unittest.TestCase):
         self.assertIn("pid 2147483647 not found", result.stderr)
         rows = self.report(result.stderr)
         self.assertIn("snapshot.table", rows)
-        self.assertNotIn("frame", rows)
+        self.assertEqual(rows["frame"]["reallocs"], 0)
 
     def test_watch_signals_report_combined_snapshots(self):
         """Combine both snapshots and report before exiting on SIGINT or SIGTERM"""
@@ -161,8 +161,8 @@ class StatsTests(unittest.TestCase):
                 watch.proc.send_signal(signum)
                 self.assertEqual(watch.proc.wait(timeout=2), -signum)
                 rows = self.report(watch.proc.stderr.read().decode())
-                self.assertEqual(set(rows), self.purposes(tree=True))
-                for name in self.purposes(tree=True):
+                self.assertEqual(set(rows), self.purposes())
+                for name in self.purposes():
                     self.assertEqual(rows[name]["allocs"],
                                      2 if name.startswith("snapshot.") else 1)
 

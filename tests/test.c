@@ -224,3 +224,13 @@ void t_tmpdir_free(char *dir)
 	t_rmtree(dir);
 	free(dir);
 }
+
+buff_t *t_buff_new(mem_tag_t tag, size_t cap)
+{
+	buff_t *buff = buff_new(tag, cap);
+	if (!buff) {
+		T_FAIL("t_buff_new: out of memory");
+	}
+
+	return buff;
+}

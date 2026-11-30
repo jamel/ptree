@@ -21,41 +21,43 @@
  * each NUL as '|' and the name in brackets.
  */
 static const char *pick(size_t name_max, const char *comm,
-			const char *const *args, buff_t *text)
+			const char *const *args, buff_t **text)
 {
-	buff_t cmdline = { 0 };
+	buff_t *cmdline = t_buff_new(MEM_UNTAGGED, 0);
 	for (size_t i = 0; args[i]; i++) {
 		size_t len = strlen(args[i]) + 1;
-		T_OK(buff_reserve(&cmdline, cmdline.len + len));
-		memcpy(cmdline.data + cmdline.len, args[i], len);
-		cmdline.len += len;
+		T_OK(buff_reserve(&cmdline, cmdline->len + len));
+		memcpy(cmdline->data + cmdline->len, args[i], len);
+		cmdline->len += len;
 	}
 
-	if (cmdline.len > 0) {
-		cmdline.len--;
+	if (cmdline->len > 0) {
+		cmdline->len--;
 	}
 
-	span_t name = find_command_name(&cmdline, comm, name_max);
-	T_OK(buff_reserve(text, cmdline.len + 3));
-	text->len = 0;
-	for (size_t i = 0; i <= cmdline.len; i++) {
+	span_t name =
+		find_command_name(cmdline->data, cmdline->len, comm, name_max);
+	T_OK(buff_reserve(text, cmdline->len + 3));
+	buff_t *out = *text;
+	out->len = 0;
+	for (size_t i = 0; i <= cmdline->len; i++) {
 		if (i == name.start) {
-			text->data[text->len++] = '[';
+			out->data[out->len++] = '[';
 		}
 
 		if (i == name.end) {
-			text->data[text->len++] = ']';
+			out->data[out->len++] = ']';
 		}
 
-		if (i < cmdline.len) {
-			char c = cmdline.data[i];
-			text->data[text->len++] = c ? c : '|';
+		if (i < cmdline->len) {
+			char c = cmdline->data[i];
+			out->data[out->len++] = c ? c : '|';
 		}
 	}
-	text->data[text->len] = '\0';
-	buff_free(&cmdline);
+	out->data[out->len] = '\0';
+	buff_free(cmdline);
 
-	return text->data;
+	return out->data;
 }
 
 #define ARGS(...) ((const char *const[]){ __VA_ARGS__, NULL })
@@ -63,7 +65,7 @@ static const char *pick(size_t name_max, const char *comm,
 
 static void test_collect_name_basename(void)
 {
-	buff_t text = { 0 };
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
 
 	T_STREQ(pick(LINUX_NAME_MAX, "sleep", ARGS("sleep", "60"), &text),
 		"[sleep]|60");
@@ -75,26 +77,26 @@ static void test_collect_name_basename(void)
 		"/path with spaces/[my sleep]|60");
 	T_STREQ(pick(LINUX_NAME_MAX, "sleep", ARGS("./sleep"), &text),
 		"./[sleep]");
-	buff_free(&text);
+	buff_free(text);
 }
 
 /* As after `bash ./script.sh`, or a #! script on macOS. */
 static void test_collect_name_interpreter(void)
 {
-	buff_t text = { 0 };
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
 
 	T_STREQ(pick(LINUX_NAME_MAX, "bash",
 		     ARGS("/usr/bin/bash", "./some_other_script.sh"), &text),
 		"/usr/bin/[bash]|./some_other_script.sh");
 	T_STREQ(pick(LINUX_NAME_MAX, "sh", ARGS("/bin/sh", "/tmp/sh"), &text),
 		"/bin/[sh]|/tmp/sh");
-	buff_free(&text);
+	buff_free(text);
 }
 
 /* Linux names a #! script's process after the script, not its interpreter. */
 static void test_collect_name_script(void)
 {
-	buff_t text = { 0 };
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
 
 	T_STREQ(pick(LINUX_NAME_MAX, "worker", ARGS("/bin/sh", "./worker"),
 		     &text),
@@ -105,12 +107,12 @@ static void test_collect_name_script(void)
 	T_STREQ(pick(LINUX_NAME_MAX, "sleep",
 		     ARGS("runner", "sleep", "/bin/sleep"), &text),
 		"runner|[sleep]|/bin/sleep");
-	buff_free(&text);
+	buff_free(text);
 }
 
 static void test_collect_name_truncated(void)
 {
-	buff_t text = { 0 };
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
 	const char *expected = "runner|60|/tests/[a-very-long-sleeper-name]";
 
 	T_STREQ(pick(LINUX_NAME_MAX, "a-very-long-sle",
@@ -121,12 +123,12 @@ static void test_collect_name_truncated(void)
 		     ARGS("runner", "60", "/tests/a-very-long-sleeper-name"),
 		     &text),
 		expected);
-	buff_free(&text);
+	buff_free(text);
 }
 
 static void test_collect_name_whole_basename(void)
 {
-	buff_t text = { 0 };
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
 
 	T_STREQ(pick(LINUX_NAME_MAX, "sleep", ARGS("runner", "sleeper"), &text),
 		"[runner]|sleeper");
@@ -137,12 +139,12 @@ static void test_collect_name_whole_basename(void)
 		"[runner]|/bin/sleep.sh");
 	T_STREQ(pick(LINUX_NAME_MAX, "sleep", ARGS("runner", "sleep/"), &text),
 		"[runner]|sleep/");
-	buff_free(&text);
+	buff_free(text);
 }
 
 static void test_collect_name_unmatched(void)
 {
-	buff_t text = { 0 };
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
 
 	T_STREQ(pick(LINUX_NAME_MAX, "renamed",
 		     ARGS("/usr/bin/python3", "server.py"), &text),
@@ -152,19 +154,19 @@ static void test_collect_name_unmatched(void)
 		"[postgres: checkpointer]");
 	T_STREQ(pick(LINUX_NAME_MAX, "", ARGS("/bin/sleep", "", "60"), &text),
 		"/bin/[sleep]||60");
-	buff_free(&text);
+	buff_free(text);
 }
 
 static void test_collect_name_empty_arguments(void)
 {
-	buff_t text = { 0 };
+	buff_t *text = t_buff_new(MEM_UNTAGGED, 0);
 
 	T_STREQ(pick(LINUX_NAME_MAX, "sleep", NO_ARGS, &text), "[]");
 	T_STREQ(pick(LINUX_NAME_MAX, "sleep", ARGS(""), &text), "[]");
 	T_STREQ(pick(LINUX_NAME_MAX, "sleep", ARGS("", "60"), &text), "[]|60");
 	T_STREQ(pick(LINUX_NAME_MAX, "sleep", ARGS("", "sleep"), &text),
 		"|[sleep]");
-	buff_free(&text);
+	buff_free(text);
 }
 
 #define PROC(p, pp) { .proc = { .pid = (p), .ppid = (pp), .comm = "process" } }
@@ -235,6 +237,15 @@ static const proc_t *entry(const snapshot_t *snap, pid_t pid)
 	return &snap->procs[index];
 }
 
+/* An initialized snapshot to collect into, as ptree makes for its frames. */
+static snapshot_t fresh_snapshot(void)
+{
+	snapshot_t snap;
+	T_OK(snapshot_init(&snap));
+
+	return snap;
+}
+
 /* Collect and read the command lines with name_max 15, as one frame. */
 static void frame(pid_t root, snapshot_t *snap)
 {
@@ -242,18 +253,18 @@ static void frame(pid_t root, snapshot_t *snap)
 	T_OK(read_commands(fake_backend, LINUX_NAME_MAX, snap));
 }
 
-#define T_COMMAND(snap, pid, text, len)                                    \
-	do {                                                               \
-		const proc_t *t_p_ = entry(snap, pid);                     \
-		T_EQ(t_p_->cmdline.end - t_p_->cmdline.start, len);        \
-		T_MEMEQ((snap)->commands.data + t_p_->cmdline.start, text, \
-			len);                                              \
+#define T_COMMAND(snap, pid, text, len)                                     \
+	do {                                                                \
+		const proc_t *t_p_ = entry(snap, pid);                      \
+		T_EQ(t_p_->cmdline.end - t_p_->cmdline.start, len);         \
+		T_MEMEQ((snap)->commands->data + t_p_->cmdline.start, text, \
+			len);                                               \
 	} while (0)
 
 static void test_collect_root_and_descendants(void)
 {
 	fake_proc_t procs[4];
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 
 	serve_family(procs);
 	T_OK(collect(fake_backend, 10, NULL, &snap));
@@ -272,7 +283,7 @@ static void test_collect_root_and_descendants(void)
 
 static void test_collect_empty_scan(void)
 {
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 
 	serve(NULL, 0);
 	T_OK(collect(fake_backend, 10, NULL, &snap));
@@ -284,7 +295,7 @@ static void test_collect_empty_scan(void)
 static void test_collect_without_match_keeps_table(void)
 {
 	fake_proc_t procs[4];
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 
 	serve_family(procs);
 	T_OK(collect(fake_backend, 999, NULL, &snap));
@@ -308,7 +319,7 @@ static void test_collect_filter_skips_self(void)
 		PROC(getpid(), 1),
 		PROC(20, 1),
 	};
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 	regex_t filter;
 
 	set_cmdline(&procs[0], "short", 5);
@@ -326,7 +337,7 @@ static void test_collect_filter_skips_self(void)
 static void test_collect_filter_ignores_unreadable_and_empty(void)
 {
 	fake_proc_t procs[6];
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 	regex_t filter;
 
 	serve_commands(procs);
@@ -337,7 +348,7 @@ static void test_collect_filter_ignores_unreadable_and_empty(void)
 	T_EQ(entry(&snap, 20)->matched, 1);
 	T_EQ(entry(&snap, 40)->matched, 0);
 	T_EQ(entry(&snap, 30)->matched, 0);
-	T_EQ(snap.commands.len, 0);
+	T_EQ(snap.commands->len, 0);
 	regfree(&filter);
 	snapshot_free(&snap);
 }
@@ -350,7 +361,7 @@ static void test_collect_reports_backend_errors(void)
 		FAKE_UPTIME,
 	};
 	fake_proc_t procs[4];
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 	regex_t filter;
 
 	for (size_t i = 0; i < sizeof(calls) / sizeof(*calls); i++) {
@@ -373,7 +384,7 @@ static void test_collect_reports_backend_errors(void)
 static void test_read_commands_selected_only(void)
 {
 	fake_proc_t procs[4];
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 
 	serve_family(procs);
 	frame(10, &snap);
@@ -400,7 +411,7 @@ static void check_commands(const snapshot_t *snap, const char *last)
 static void test_read_commands_fresh_across_frames(void)
 {
 	fake_proc_t procs[6];
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 
 	serve_commands(procs);
 	frame(10, &snap);
@@ -417,7 +428,7 @@ static void test_read_commands_fresh_across_frames(void)
 static void test_read_commands_highlight(void)
 {
 	fake_proc_t procs[6];
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 
 	serve_commands(procs);
 	frame(10, &snap);
@@ -431,7 +442,7 @@ static void test_read_commands_highlight(void)
 static void test_read_commands_errors(void)
 {
 	fake_proc_t procs[6];
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 
 	serve_commands(procs);
 	frame(10, &snap);
@@ -452,7 +463,7 @@ static void test_read_commands_errors(void)
 static void test_collect_reuse_drops_stale_processes(void)
 {
 	fake_proc_t procs[6];
-	snapshot_t snap = { 0 };
+	snapshot_t snap = fresh_snapshot();
 
 	serve_commands(procs);
 	frame(20, &snap);
@@ -476,8 +487,8 @@ static void test_collect_keeps_other_snapshot_intact(void)
 	fake_proc_t procs[6];
 	fake_proc_t *many = calloc(300, sizeof(*many));
 	proc_t *copy = calloc(300, sizeof(*copy));
-	snapshot_t a = { 0 };
-	snapshot_t b = { 0 };
+	snapshot_t a = fresh_snapshot();
+	snapshot_t b = fresh_snapshot();
 
 	T_CHECK(many && copy);
 	for (size_t i = 0; i < 300; i++) {

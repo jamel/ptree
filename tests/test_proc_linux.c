@@ -285,20 +285,19 @@ static void test_linux_read_cmdline_appends(void)
 	proc_system_t sys;
 	T_OK(proc_linux_open_at(root, &backend, &sys));
 
-	buff_t out = { 0 };
-	T_OK(buff_reserve(&out, 3));
-	memcpy(out.data, "xy", 3);
-	out.len = 2;
+	buff_t *out = t_buff_new(MEM_UNTAGGED, 3);
+	memcpy(out->data, "xy", 3);
+	out->len = 2;
 
 	T_OK(proc_read_cmdline(backend, 100, &out));
-	T_EQ(out.len, 7);
-	T_MEMEQ(out.data, "xya\0b c", 7);
-	T_EQ(out.data[7], '\0');
+	T_EQ(out->len, 7);
+	T_MEMEQ(out->data, "xya\0b c", 7);
+	T_EQ(out->data[7], '\0');
 
 	T_ERR(proc_read_cmdline(backend, 999, &out), ENOENT);
-	T_EQ(out.len, 7);
+	T_EQ(out->len, 7);
 
-	buff_free(&out);
+	buff_free(out);
 	proc_backend_close(backend);
 	t_tmpdir_free(root);
 }

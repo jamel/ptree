@@ -24,16 +24,17 @@ typedef struct {
 	size_t matched; /* processes with matched set */
 	double uptime; /* seconds since boot at the scan */
 	struct timespec sampled_at;
-	buff_t table; /* storage behind procs, when collected */
-	buff_t keys; /* a pid_key_t per process, sorted by PID */
-	buff_t queue; /* indexes for output order and roots */
-	buff_t stack; /* indexes for the depth-first tree walk */
-	buff_t commands; /* command lines, each NUL-terminated */
+	buff_t *table; /* storage behind procs, when collected */
+	buff_t *keys; /* a pid_key_t per process, sorted by PID */
+	buff_t *queue; /* indexes for output order and roots */
+	buff_t *stack; /* indexes for the depth-first tree walk */
+	buff_t *commands; /* command lines, each NUL-terminated */
 } snapshot_t;
 
-/* Initialize an empty snapshot with buffer tags for memory accounting. */
-void snapshot_init(snapshot_t *snap);
-/* Free every buffer and restore the initialized state. */
+/* Initialize an empty snapshot with its tagged buffers: 0, or ENOMEM with snap
+ * zeroed. */
+int snapshot_init(snapshot_t *snap);
+/* Free every buffer and zero snap. A zeroed snapshot has none to free. */
 void snapshot_free(snapshot_t *snap);
 
 /* Fill keys from the table and sort them by PID: 0 or ENOMEM. */

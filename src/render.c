@@ -96,14 +96,14 @@ void view_init(format_t format, int color, const proc_system_t *sys,
 	}
 }
 
-static int print_string(const char *text, buff_t *frame)
+static int print_string(const char *text, buff_t **frame)
 {
 	return buff_append(frame, text, strlen(text));
 }
 
 /* Keep text on one display line, including in terminal watch mode: control
  * characters become '?'. */
-static int print_text(const char *text, size_t n, buff_t *frame)
+static int print_text(const char *text, size_t n, buff_t **frame)
 {
 	size_t start = 0;
 
@@ -130,7 +130,7 @@ static int print_text(const char *text, size_t n, buff_t *frame)
 
 /* Print a command, dimming what precedes its name and brightening the name. */
 static int print_command(const char *command, size_t n, span_t name, int color,
-			 buff_t *frame)
+			 buff_t **frame)
 {
 	if (!color) {
 		return print_text(command, n, frame);
@@ -169,7 +169,7 @@ static int print_command(const char *command, size_t n, span_t name, int color,
 /* Print a row's PID, %CPU and RSS columns. */
 static int print_usage(const view_t *view, const proc_t *proc,
 		       const snapshot_t *previous, double uptime,
-		       double interval, buff_t *frame)
+		       double interval, buff_t **frame)
 {
 	int color = view->color;
 	const char *reset = color ? "\033[0m" : "";
@@ -197,7 +197,7 @@ static int print_usage(const view_t *view, const proc_t *proc,
 
 /* Print the branches from a row's ancestors down to it. */
 static int print_branches(const proc_t *procs, const size_t *ancestors,
-			  size_t depth, int color, buff_t *frame)
+			  size_t depth, int color, buff_t **frame)
 {
 	if (!depth) {
 		return 0;
@@ -226,11 +226,11 @@ static int print_branches(const proc_t *procs, const size_t *ancestors,
 /* End a row with its command line, or [comm] when that is empty or
  * unreadable. */
 static int print_command_line(const snapshot_t *current, const proc_t *proc,
-			      int color, buff_t *frame)
+			      int color, buff_t **frame)
 {
 	const span_t cmdline = proc->cmdline;
 	if (cmdline.end > cmdline.start) {
-		int rv = print_command(current->commands.data + cmdline.start,
+		int rv = print_command(current->commands->data + cmdline.start,
 				       cmdline.end - cmdline.start, proc->name,
 				       color, frame);
 		if (rv != 0) {
@@ -258,7 +258,7 @@ static int print_command_line(const snapshot_t *current, const proc_t *proc,
 /* Render the tree under each root, from the child lists linked in PID order. */
 static int print_forest(const view_t *view, snapshot_t *current,
 			const snapshot_t *previous, const size_t *roots,
-			size_t nroots, buff_t *frame)
+			size_t nroots, buff_t **frame)
 {
 	const proc_t *procs = current->procs;
 	int color = view->color;
@@ -277,7 +277,7 @@ static int print_forest(const view_t *view, snapshot_t *current,
 		return rv;
 	}
 
-	size_t *ancestors = (size_t *)current->stack.data;
+	size_t *ancestors = (size_t *)current->stack->data;
 
 	rv = buff_printf(frame, "%s%*s %*s %*s %s%s\n", color ? "\033[1m" : "",
 			 view->pid_width, "PID", view->cpu_width, "%CPU",
@@ -328,13 +328,13 @@ static int print_forest(const view_t *view, snapshot_t *current,
 }
 
 int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
-	   buff_t *frame)
+	   buff_t **frame)
 {
 	proc_t *procs = current->procs;
 
 	if (view->format == FORMAT_TREE) {
-		const pid_key_t *keys = (const pid_key_t *)current->keys.data;
-		size_t *roots = (size_t *)current->queue.data;
+		const pid_key_t *keys = (const pid_key_t *)current->keys->data;
+		size_t *roots = (size_t *)current->queue->data;
 		size_t nroots = 0;
 		for (size_t k = 0; k < current->n; k++) {
 			size_t i = keys[k].index;
@@ -345,7 +345,7 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 			}
 		}
 
-		current->queue.len = nroots * sizeof(*roots);
+		current->queue->len = nroots * sizeof(*roots);
 
 		return print_forest(view, current, previous, roots, nroots,
 				    frame);
@@ -358,8 +358,8 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 
 	select_procs(current);
 
-	const size_t *queue = (const size_t *)current->queue.data;
-	size_t n = current->queue.len / sizeof(*queue);
+	const size_t *queue = (const size_t *)current->queue->data;
+	size_t n = current->queue->len / sizeof(*queue);
 	char separator = view->format == FORMAT_COMMA ? ',' : '\n';
 	for (size_t i = 0; i < n; i++) {
 		rv = buff_printf(frame, "%d%c", (int)procs[queue[i]].pid,

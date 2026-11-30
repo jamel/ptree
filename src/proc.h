@@ -68,11 +68,12 @@ int proc_scan_start(proc_backend_t *backend);
 int proc_scan_next(proc_backend_t *backend, proc_t *proc);
 
 /*
- * Append a raw command line to out: on success out->len grows by its length,
- * the arguments NUL-separated with no trailing NUL, and
- * out->data[out->len] == '\0'. On failure out->len is unchanged.
+ * Append a raw command line to *out, which may move as it grows: on success
+ * (*out)->len grows by its length, the arguments NUL-separated with no
+ * trailing NUL, and (*out)->data[(*out)->len] == '\0'. On failure (*out)->len
+ * is unchanged.
  */
-int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out);
+int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t **out);
 
 /* Seconds since boot, on the same clock as proc_t.start_ns. */
 int proc_uptime(proc_backend_t *backend, double *seconds);

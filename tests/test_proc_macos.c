@@ -107,21 +107,20 @@ static void test_macos_read_cmdline_appends(void)
 	proc_system_t sys;
 	T_OK(proc_backend_open(&backend, &sys));
 
-	buff_t out = { 0 };
-	T_OK(buff_reserve(&out, 3));
-	memcpy(out.data, "xy", 3);
-	out.len = 2;
+	buff_t *out = t_buff_new(MEM_UNTAGGED, 3);
+	memcpy(out->data, "xy", 3);
+	out->len = 2;
 
 	T_OK(proc_read_cmdline(backend, getpid(), &out));
-	T_CHECK(out.len > 2);
-	T_EQ(out.data[out.len], '\0');
-	T_MEMEQ(out.data, "xy", 2);
+	T_CHECK(out->len > 2);
+	T_EQ(out->data[out->len], '\0');
+	T_MEMEQ(out->data, "xy", 2);
 
-	const char *arg0 = out.data + 2;
+	const char *arg0 = out->data + 2;
 	const char *slash = strrchr(arg0, '/');
 	T_STREQ(slash ? slash + 1 : arg0, "utest-os");
 
-	buff_free(&out);
+	buff_free(out);
 	proc_backend_close(backend);
 }
 

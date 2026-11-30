@@ -34,12 +34,13 @@ void view_init(format_t format, int color, const proc_system_t *sys,
 	       view_t *view);
 
 /*
- * Append the selected processes to frame: a tree of the matched processes
- * whose parent isn't selected, or a PID list in scan order. Uses current's
- * queue and stack, and relinks current in scan order for a list: 0 or ENOMEM.
+ * Append the selected processes to *frame, which may move as it grows: a tree
+ * of the matched processes whose parent isn't selected, or a PID list in scan
+ * order. Uses current's queue and stack, and relinks current in scan order for
+ * a list: 0 or ENOMEM.
  */
 int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
-	   buff_t *frame);
+	   buff_t **frame);
 
 /*
  * Draw frame from the top-left, clipped to rows x cols, into out. Characters

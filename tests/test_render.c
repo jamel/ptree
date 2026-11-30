@@ -82,6 +82,17 @@ static void test_render_usage_colors(void)
 	T_STREQ(usage_color(200, 50, 90), "\033[31m");
 }
 
+/* Make snap a snapshot over procs sampled at seconds on the sampling clock,
+ * indexed by PID as cpu_usage reads a previous one. */
+static void indexed(proc_t *procs, size_t n, time_t seconds, snapshot_t *snap)
+{
+	T_OK(snapshot_init(snap));
+	snap->procs = procs;
+	snap->n = n;
+	snap->sampled_at = (struct timespec){ .tv_sec = seconds };
+	T_OK(index_procs(snap));
+}
+
 static void test_render_cpu_usage(void)
 {
 	const proc_t proc = {
@@ -96,9 +107,9 @@ static void test_render_cpu_usage(void)
 		.utime_ns = 9500000000ULL,
 		.stime_ns = 1000000000ULL,
 	};
-	snapshot_t previous = { .procs = &old, .n = 1 };
+	snapshot_t previous;
 
-	T_OK(index_procs(&previous));
+	indexed(&old, 1, 0, &previous);
 	T_NEAR(cpu_usage(&proc, &previous, 1000, 1), 50.0, 1e-9);
 
 	old.start_ns = 899000000000ULL;
@@ -138,39 +149,36 @@ static void fill(proc_t *procs, size_t n)
  * boot and 10 s on the sampling clock. */
 static void scan(proc_t *procs, size_t n, snapshot_t *snap)
 {
-	*snap = (snapshot_t){
-		.procs = procs,
-		.n = n,
-		.uptime = 1000,
-		.sampled_at = { .tv_sec = 10 },
-	};
-
-	T_OK(index_procs(snap));
+	indexed(procs, n, 10, snap);
+	snap->uptime = 1000;
 	find_parents(snap);
 	T_OK(link_children(snap, 0));
 	select_procs(snap);
 }
 
-/* Render snap into a fresh frame and return the text. */
+/* Render snap into a fresh, empty frame in place of *frame and return the
+ * text. */
 static const char *print(format_t format, int color, snapshot_t *snap,
-			 const snapshot_t *previous, buff_t *frame)
+			 const snapshot_t *previous, buff_t **frame)
 {
 	view_t view;
 
-	buff_free(frame);
+	buff_free(*frame);
+	*frame = t_buff_new(MEM_FRAME, 0);
 	view_init(format, color, &sys, &view);
 	T_OK(render(&view, snap, previous, frame));
-	T_CHECK(frame->data != NULL);
-	T_EQ(strlen(frame->data), frame->len);
+	T_CHECK((*frame)->len < (*frame)->cap);
+	T_EQ(strlen((*frame)->data), (*frame)->len);
 
-	return frame->data;
+	return (*frame)->data;
 }
 
-/* Copy text without its SGR sequences into out. */
-static const char *strip_sgr(const char *text, buff_t *out)
+/* Copy text without its SGR sequences into *out. */
+static const char *strip_sgr(const char *text, buff_t **out)
 {
 	T_OK(buff_reserve(out, strlen(text) + 1));
-	out->len = 0;
+	buff_t *plain = *out;
+	plain->len = 0;
 	while (*text) {
 		if (text[0] == '\033' && text[1] == '[') {
 			size_t length = 2 + strspn(text + 2, "0123456789;");
@@ -180,12 +188,12 @@ static const char *strip_sgr(const char *text, buff_t *out)
 			}
 		}
 
-		out->data[out->len++] = *text++;
+		plain->data[plain->len++] = *text++;
 	}
 
-	out->data[out->len] = '\0';
+	plain->data[plain->len] = '\0';
 
-	return out->data;
+	return plain->data;
 }
 
 /*
@@ -213,7 +221,7 @@ static void test_render_lists_in_discovery_order(void)
 {
 	proc_t procs[7];
 	snapshot_t snap;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
 	overlapping(procs, &snap);
 	T_STREQ(print(FORMAT_LINES, 0, &snap, NULL, &frame),
@@ -224,14 +232,14 @@ static void test_render_lists_in_discovery_order(void)
 	T_STREQ(print(FORMAT_COMMA, 0, &snap, NULL, &frame),
 		"90,40,10,70,50,20,60\n");
 	snapshot_free(&snap);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 static void test_render_tree_sorts_branches(void)
 {
 	proc_t procs[7];
 	snapshot_t snap;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
 	overlapping(procs, &snap);
 	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame),
@@ -244,7 +252,7 @@ static void test_render_tree_sorts_branches(void)
 		"     70  10.0  400K [process]\n"
 		"     90  10.0  400K [process]\n");
 	snapshot_free(&snap);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 /* A PID the scan reported twice is listed twice, without looping. */
@@ -257,13 +265,13 @@ static void test_render_lists_repeated_pid(void)
 		{ .pid = 30, .ppid = 20 },
 	};
 	snapshot_t snap;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
 	scan(procs, 4, &snap);
 	T_STREQ(print(FORMAT_LINES, 0, &snap, NULL, &frame),
 		"10\n20\n20\n30\n");
 	snapshot_free(&snap);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 static void test_render_roots_skip_unselected_siblings(void)
@@ -276,7 +284,7 @@ static void test_render_roots_skip_unselected_siblings(void)
 		{ .pid = 50, .ppid = 20 },
 	};
 	snapshot_t snap;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
 	scan(procs, 5, &snap);
 	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame),
@@ -285,7 +293,7 @@ static void test_render_roots_skip_unselected_siblings(void)
 		"     50   0.0     0  \\_ []\n"
 		"     40   0.0     0 []\n");
 	snapshot_free(&snap);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 static void test_render_hidden_usage(void)
@@ -295,7 +303,7 @@ static void test_render_hidden_usage(void)
 		{ .pid = 20, .ppid = 10 },
 	};
 	snapshot_t snap;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
 	fill(procs, 2);
 	procs[1].usage_hidden = 1;
@@ -307,7 +315,7 @@ static void test_render_hidden_usage(void)
 	T_CONTAINS(print(FORMAT_TREE, 1, &snap, NULL, &frame),
 		   "\033[36m     20\033[0m     -     - ");
 	snapshot_free(&snap);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 /* Roots 10 to 60, where 40 also used 1 s of system time. */
@@ -379,18 +387,14 @@ static void test_render_cpu_history(void)
 			.utime_ns = 9500000000ULL,
 		},
 	};
-	snapshot_t previous = {
-		.procs = old,
-		.n = 6,
-		.sampled_at = { .tv_sec = 9 },
-	};
 	static const double interval[] = { 100, 10, 10, 11, 10, 50 };
 	static const double lifetime[] = { 10, 10, 10, 11, 10, 10 };
+	snapshot_t previous;
 	proc_t procs[6];
 	snapshot_t snap;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
-	T_OK(index_procs(&previous));
+	indexed(old, 6, 9, &previous);
 	flat(procs, &snap);
 	check_cpu(print(FORMAT_TREE, 0, &snap, &previous, &frame), interval, 6);
 	check_cpu(print(FORMAT_TREE, 0, &snap, NULL, &frame), lifetime, 6);
@@ -403,7 +407,7 @@ static void test_render_cpu_history(void)
 	check_cpu(print(FORMAT_TREE, 0, &snap, &previous, &frame), lifetime, 6);
 	snapshot_free(&previous);
 	snapshot_free(&snap);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 /* A frame without matches still keeps the whole table as the next previous. */
@@ -412,11 +416,12 @@ static void test_render_cpu_after_empty_frame(void)
 	static const pid_t pids[] = { 60, 20, 40, 10, 50, 30 };
 	static const double expected[] = { 900, 800, 700, 700, 500, 400 };
 	fake_proc_t table[6];
-	snapshot_t previous = { 0 };
+	snapshot_t previous;
 	proc_t procs[6];
 	snapshot_t snap;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
+	T_OK(snapshot_init(&previous));
 	for (size_t i = 0; i < 6; i++) {
 		table[i] = (fake_proc_t){
 			.proc = {
@@ -440,7 +445,7 @@ static void test_render_cpu_after_empty_frame(void)
 	check_cpu(print(FORMAT_TREE, 0, &snap, &previous, &frame), expected, 6);
 	snapshot_free(&previous);
 	snapshot_free(&snap);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 /* Add a command line to snap as read_commands leaves it. */
@@ -451,13 +456,13 @@ static void set_command(snapshot_t *snap, pid_t pid, const char *text,
 	size_t len = strlen(text);
 
 	proc->cmdline = (span_t){
-		.start = snap->commands.len,
-		.end = snap->commands.len + len,
+		.start = snap->commands->len,
+		.end = snap->commands->len + len,
 	};
 	proc->name = name;
-	T_OK(buff_reserve(&snap->commands, snap->commands.len + len + 1));
-	memcpy(snap->commands.data + snap->commands.len, text, len + 1);
-	snap->commands.len += len + 1;
+	T_OK(buff_reserve(&snap->commands, snap->commands->len + len + 1));
+	memcpy(snap->commands->data + snap->commands->len, text, len + 1);
+	snap->commands->len += len + 1;
 }
 
 /*
@@ -482,7 +487,7 @@ static void test_render_commands(void)
 	static char expected[6000];
 	proc_t procs[6];
 	snapshot_t snap;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
 	commands(procs, xs, &snap);
 	snprintf(expected, sizeof(expected),
@@ -496,7 +501,7 @@ static void test_render_commands(void)
 		 xs);
 	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame), expected);
 	snapshot_free(&snap);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 static void test_render_highlight(void)
@@ -504,9 +509,9 @@ static void test_render_highlight(void)
 	static char xs[5006];
 	proc_t procs[6];
 	snapshot_t snap;
-	buff_t plain = { 0 };
-	buff_t frame = { 0 };
-	buff_t stripped = { 0 };
+	buff_t *plain = t_buff_new(MEM_FRAME, 0);
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
+	buff_t *stripped = t_buff_new(MEM_UNTAGGED, 0);
 
 	commands(procs, xs, &snap);
 	print(FORMAT_TREE, 0, &snap, NULL, &plain);
@@ -514,18 +519,18 @@ static void test_render_highlight(void)
 	T_CONTAINS(text, "\033[97mshort\033[0m");
 	T_CONTAINS(text, "[\033[97mprocess\033[0m]");
 	T_CONTAINS(text, "\033[90mbef\033[97more\033[0m");
-	T_STREQ(strip_sgr(text, &stripped), plain.data);
+	T_STREQ(strip_sgr(text, &stripped), plain->data);
 	snapshot_free(&snap);
-	buff_free(&plain);
-	buff_free(&frame);
-	buff_free(&stripped);
+	buff_free(plain);
+	buff_free(frame);
+	buff_free(stripped);
 }
 
 static void test_render_control_characters(void)
 {
 	proc_t proc = { .pid = 10, .matched = 1 };
 	snapshot_t snap;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
 	fill(&proc, 1);
 	scan(&proc, 1, &snap);
@@ -536,7 +541,7 @@ static void test_render_control_characters(void)
 	T_CONTAINS(print(FORMAT_TREE, 1, &snap, NULL, &frame),
 		   "\033[97ma?b?\033[0m\n");
 	snapshot_free(&snap);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 /* CPU over a 100 s interval, with 800 as the maximum. */
@@ -560,8 +565,8 @@ static void test_render_usage_color_thresholds(void)
 		{ 100, 100, 31, 33, "100M" },
 		{ 800, 1024 * 1024, 31, 31, "1.0T" },
 	};
-	buff_t frame = { 0 };
-	buff_t stripped = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
+	buff_t *stripped = t_buff_new(MEM_UNTAGGED, 0);
 
 	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
 		proc_t old = { .pid = 10, .matched = 1, .start_ns = 1 };
@@ -569,12 +574,8 @@ static void test_render_usage_color_thresholds(void)
 		proc.utime_ns = 1000000000ULL * cases[i].cpu;
 		proc.rss_bytes = (uint64_t)cases[i].mib << 20;
 		strcpy(proc.comm, "process");
-		snapshot_t previous = {
-			.procs = &old,
-			.n = 1,
-			.sampled_at = { .tv_sec = 1 },
-		};
-		T_OK(index_procs(&previous));
+		snapshot_t previous;
+		indexed(&old, 1, 1, &previous);
 		snapshot_t snap;
 		scan(&proc, 1, &snap);
 		snap.sampled_at.tv_sec = 101;
@@ -597,8 +598,8 @@ static void test_render_usage_color_thresholds(void)
 		snapshot_free(&snap);
 	}
 
-	buff_free(&frame);
-	buff_free(&stripped);
+	buff_free(frame);
+	buff_free(stripped);
 }
 
 static void test_render_reused_frame_has_no_stale_text(void)
@@ -608,22 +609,22 @@ static void test_render_reused_frame_has_no_stale_text(void)
 	snapshot_t tree;
 	snapshot_t list;
 	view_t view;
-	buff_t frame = { 0 };
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
 
 	overlapping(procs, &tree);
 	view_init(FORMAT_TREE, 0, &sys, &view);
 	T_OK(render(&view, &tree, NULL, &frame));
-	T_CHECK(frame.len > 3);
+	T_CHECK(frame->len > 3);
 
-	frame.len = 0;
+	frame->len = 0;
 	scan(&one, 1, &list);
 	view_init(FORMAT_LINES, 0, &sys, &view);
 	T_OK(render(&view, &list, NULL, &frame));
-	T_EQ(frame.len, 3);
-	T_STREQ(frame.data, "10\n");
+	T_EQ(frame->len, 3);
+	T_STREQ(frame->data, "10\n");
 	snapshot_free(&tree);
 	snapshot_free(&list);
-	buff_free(&frame);
+	buff_free(frame);
 }
 
 static void test_redraw_restores_caller_locale(void)

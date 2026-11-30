@@ -21,7 +21,7 @@
 #include "proc_macos.h"
 
 struct proc_backend {
-	buff_t procs; /* the kinfo_proc array of the current scan */
+	buff_t *procs; /* the kinfo_proc array of the current scan */
 	size_t n;
 	size_t next;
 	uint64_t boot_ns;
@@ -80,7 +80,7 @@ static uint64_t ticks_ns(uint64_t ticks, uint64_t hz)
  * Read the whole process table. It can grow between the size query and the
  * read, so allocate some slack, and start over if it outgrew that too.
  */
-static int read_procs(buff_t *table, size_t *n)
+static int read_procs(buff_t **table, size_t *n)
 {
 	int mib[] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL };
 
@@ -97,8 +97,8 @@ static int read_procs(buff_t *table, size_t *n)
 			return rv;
 		}
 
-		len = table->cap;
-		if (sysctl(mib, 3, table->data, &len, NULL, 0) == 0) {
+		len = (*table)->cap;
+		if (sysctl(mib, 3, (*table)->data, &len, NULL, 0) == 0) {
 			*n = len / sizeof(struct kinfo_proc);
 			return 0;
 		}
@@ -165,7 +165,12 @@ int proc_backend_open(proc_backend_t **out, proc_system_t *sys)
 		return ENOMEM;
 	}
 
-	backend->procs.tag = MEM_BACKEND_PROCS;
+	backend->procs = buff_new(MEM_BACKEND_PROCS, BUFF_DEFAULT_CAP);
+	if (!backend->procs) {
+		free(backend);
+		return ENOMEM;
+	}
+
 	backend->tick_hz = hz;
 	/* XNU's PID_MAX is 99999, and no sysctl exposes it. */
 	*sys = (proc_system_t){
@@ -181,7 +186,7 @@ int proc_backend_open(proc_backend_t **out, proc_system_t *sys)
 
 void proc_backend_close(proc_backend_t *backend)
 {
-	buff_free(&backend->procs);
+	buff_free(backend->procs);
 	free(backend);
 }
 
@@ -201,7 +206,7 @@ int proc_scan_start(proc_backend_t *backend)
 int proc_scan_next(proc_backend_t *backend, proc_t *proc)
 {
 	const struct kinfo_proc *procs =
-		(const struct kinfo_proc *)backend->procs.data;
+		(const struct kinfo_proc *)backend->procs->data;
 
 	while (backend->next < backend->n) {
 		const struct kinfo_proc *kp = &procs[backend->next++];
@@ -261,7 +266,7 @@ static int read_argmax(size_t *argmax)
 }
 
 /* A failed KERN_ARGMAX read costs only command lines, and is retried. */
-int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out)
+int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t **out)
 {
 	if (!backend->argmax) {
 		int rv = read_argmax(&backend->argmax);
@@ -270,19 +275,20 @@ int proc_read_cmdline(proc_backend_t *backend, pid_t pid, buff_t *out)
 		}
 	}
 
-	int rv = buff_reserve(out, out->len + backend->argmax + 1);
+	int rv = buff_reserve(out, (*out)->len + backend->argmax + 1);
 	if (rv != 0) {
 		return rv;
 	}
 
+	buff_t *buff = *out;
 	int mib[] = { CTL_KERN, KERN_PROCARGS2, pid };
-	char *data = out->data + out->len;
+	char *data = buff->data + buff->len;
 	size_t len = backend->argmax;
 	if (sysctl(mib, 3, data, &len, NULL, 0) != 0) {
 		return errno;
 	}
 
-	out->len += procargs_args(data, len);
+	buff->len += procargs_args(data, len);
 
 	return 0;
 }
