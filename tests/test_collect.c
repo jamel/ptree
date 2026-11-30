@@ -4,7 +4,6 @@
 #include <regex.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <unistd.h>
 
 #include "collect.h"
 #include "fake_backend.h"
@@ -246,11 +245,23 @@ static snapshot_t fresh_snapshot(void)
 	return snap;
 }
 
-/* Collect and read the command lines with name_max 15, as one frame. */
+/* Collect the root's tree with command lines, name_max 15, as one frame, as a
+ * ptree whose PID is 0, which no fixture uses. */
+static int collect_tree(pid_t root, const regex_t *filter, snapshot_t *snap)
+{
+	const collect_query_t query = {
+		.root = root,
+		.filter = filter,
+		.commands = 1,
+		.name_max = LINUX_NAME_MAX,
+	};
+
+	return collect(fake_backend, &query, snap);
+}
+
 static void frame(pid_t root, snapshot_t *snap)
 {
-	T_OK(collect(fake_backend, root, NULL, snap));
-	T_OK(read_commands(fake_backend, LINUX_NAME_MAX, snap));
+	T_OK(collect_tree(root, NULL, snap));
 }
 
 #define T_COMMAND(snap, pid, text, len)                                     \
@@ -267,9 +278,10 @@ static void test_collect_root_and_descendants(void)
 	snapshot_t snap = fresh_snapshot();
 
 	serve_family(procs);
-	T_OK(collect(fake_backend, 10, NULL, &snap));
+	T_OK(collect(fake_backend, &(collect_query_t){ .root = 10 }, &snap));
 	T_EQ(snap.n, 4);
 	T_EQ(snap.matched, 1);
+	T_EQ(fake_backend->cmdline_reads, 0);
 	T_EQ(entry(&snap, 10)->matched, 1);
 	T_EQ(entry(&snap, 20)->matched, 0);
 	T_EQ(entry(&snap, 10)->selected, 1);
@@ -286,7 +298,7 @@ static void test_collect_empty_scan(void)
 	snapshot_t snap = fresh_snapshot();
 
 	serve(NULL, 0);
-	T_OK(collect(fake_backend, 10, NULL, &snap));
+	T_OK(collect(fake_backend, &(collect_query_t){ .root = 10 }, &snap));
 	T_EQ(snap.n, 0);
 	T_EQ(snap.matched, 0);
 	snapshot_free(&snap);
@@ -298,7 +310,7 @@ static void test_collect_without_match_keeps_table(void)
 	snapshot_t snap = fresh_snapshot();
 
 	serve_family(procs);
-	T_OK(collect(fake_backend, 999, NULL, &snap));
+	T_OK(collect(fake_backend, &(collect_query_t){ .root = 999 }, &snap));
 	T_EQ(snap.n, 4);
 	T_EQ(snap.matched, 0);
 	for (size_t i = 0; i < snap.n; i++) {
@@ -316,7 +328,7 @@ static void compile(const char *pattern, regex_t *filter)
 static void test_collect_filter_skips_self(void)
 {
 	fake_proc_t procs[] = {
-		PROC(getpid(), 1),
+		PROC(10, 1),
 		PROC(20, 1),
 	};
 	snapshot_t snap = fresh_snapshot();
@@ -326,10 +338,13 @@ static void test_collect_filter_skips_self(void)
 	set_cmdline(&procs[1], "short", 5);
 	serve(procs, 2);
 	compile("short", &filter);
-	T_OK(collect(fake_backend, 0, &filter, &snap));
+	T_OK(collect(fake_backend,
+		     &(collect_query_t){ .filter = &filter, .self = 10 },
+		     &snap));
+	T_EQ(fake_backend->cmdline_reads, 1);
 	T_EQ(snap.matched, 1);
 	T_EQ(entry(&snap, 20)->matched, 1);
-	T_EQ(entry(&snap, getpid())->matched, 0);
+	T_EQ(entry(&snap, 10)->matched, 0);
 	regfree(&filter);
 	snapshot_free(&snap);
 }
@@ -342,13 +357,168 @@ static void test_collect_filter_ignores_unreadable_and_empty(void)
 
 	serve_commands(procs);
 	compile("^short$", &filter);
-	T_OK(collect(fake_backend, 0, &filter, &snap));
+	T_OK(collect(fake_backend, &(collect_query_t){ .filter = &filter },
+		     &snap));
 	T_EQ(snap.n, 6);
 	T_EQ(snap.matched, 1);
+	T_EQ(fake_backend->cmdline_reads, 6);
 	T_EQ(entry(&snap, 20)->matched, 1);
 	T_EQ(entry(&snap, 40)->matched, 0);
 	T_EQ(entry(&snap, 30)->matched, 0);
 	T_EQ(snap.commands->len, 0);
+	regfree(&filter);
+	snapshot_free(&snap);
+}
+
+/* A filter reads each command line once and keeps the selected ones. */
+static void test_collect_filter_reads_each_command_once(void)
+{
+	fake_proc_t procs[6];
+	snapshot_t snap = fresh_snapshot();
+	regex_t filter;
+
+	serve_commands(procs);
+	compile("^short$", &filter);
+	T_OK(collect_tree(0, &filter, &snap));
+	T_EQ(fake_backend->cmdline_reads, 6);
+	T_EQ(snap.matched, 1);
+	T_COMMAND(&snap, 20, "short", 5);
+	T_COMMAND(&snap, 60, "before", 6);
+	T_COMMAND(&snap, 40, "", 0);
+	T_COMMAND(&snap, 10, "", 0);
+	T_COMMAND(&snap, 50, "", 0);
+	T_COMMAND(&snap, 30, "", 0);
+	T_EQ(snap.commands->len, sizeof("short") + sizeof("before"));
+	regfree(&filter);
+	snapshot_free(&snap);
+}
+
+/* ptree under a match shows its own command line, though it never matches. */
+static void test_collect_filter_keeps_own_command_under_match(void)
+{
+	fake_proc_t procs[] = {
+		PROC(20, 1),
+		PROC(30, 20),
+	};
+	snapshot_t snap = fresh_snapshot();
+	regex_t filter;
+	const collect_query_t query = {
+		.filter = &filter,
+		.self = 30,
+		.commands = 1,
+		.name_max = LINUX_NAME_MAX,
+	};
+
+	set_cmdline(&procs[0], "short", 5);
+	set_cmdline(&procs[1], "ptree\0short", 11);
+	serve(procs, 2);
+	compile("short", &filter);
+	T_OK(collect(fake_backend, &query, &snap));
+	T_EQ(fake_backend->cmdline_reads, 2);
+	T_EQ(snap.matched, 1);
+	T_EQ(entry(&snap, 30)->matched, 0);
+	T_EQ(entry(&snap, 30)->selected, 1);
+	T_COMMAND(&snap, 30, "ptree short", 11);
+	regfree(&filter);
+	snapshot_free(&snap);
+}
+
+/* A process under a match is still tested, so it can match too. */
+static void test_collect_filter_marks_nested_match(void)
+{
+	fake_proc_t procs[6];
+	snapshot_t snap = fresh_snapshot();
+	regex_t filter;
+
+	serve_commands(procs);
+	compile("^short$| tail$", &filter);
+	T_OK(collect_tree(0, &filter, &snap));
+	T_EQ(fake_backend->cmdline_reads, 6);
+	T_EQ(snap.matched, 2);
+	T_EQ(entry(&snap, 10)->matched, 1);
+	T_EQ(entry(&snap, 20)->matched, 1);
+	regfree(&filter);
+	snapshot_free(&snap);
+}
+
+/* Processes that are each other's parent, as PID reuse during a scan can
+ * leave them, are still tested once each. */
+static void test_collect_filter_tests_parent_cycle(void)
+{
+	fake_proc_t procs[] = {
+		PROC(10, 20),
+		PROC(20, 10),
+		PROC(30, 1),
+	};
+	snapshot_t snap = fresh_snapshot();
+	regex_t filter;
+
+	set_cmdline(&procs[0], "short", 5);
+	set_cmdline(&procs[1], "other", 5);
+	set_cmdline(&procs[2], "short", 5);
+	serve(procs, 3);
+	compile("short", &filter);
+	T_OK(collect_tree(0, &filter, &snap));
+	T_EQ(fake_backend->cmdline_reads, 3);
+	T_EQ(snap.matched, 2);
+	T_EQ(entry(&snap, 10)->matched, 1);
+	T_EQ(entry(&snap, 20)->matched, 0);
+	T_EQ(entry(&snap, 30)->matched, 1);
+	T_COMMAND(&snap, 30, "short", 5);
+	regfree(&filter);
+	snapshot_free(&snap);
+}
+
+/*
+ * 10 and 20 each other's parent, as PID reuse during a scan can leave them,
+ * with 30 below 10 and 40 below 30: "ten", "twenty", "root" and "child".
+ */
+static void serve_below_cycle(fake_proc_t procs[4])
+{
+	const fake_proc_t family[] = {
+		PROC(10, 20),
+		PROC(20, 10),
+		PROC(30, 10),
+		PROC(40, 30),
+	};
+
+	memcpy(procs, family, sizeof(family));
+	set_cmdline(&procs[0], "ten", 3);
+	set_cmdline(&procs[1], "twenty", 6);
+	set_cmdline(&procs[2], "root", 4);
+	set_cmdline(&procs[3], "child", 5);
+	serve(procs, 4);
+}
+
+/* A root below a parent cycle has no parentless ancestor, yet the tree shows
+ * it and its descendants. */
+static void test_collect_commands_below_parent_cycle(void)
+{
+	fake_proc_t procs[4];
+	snapshot_t snap = fresh_snapshot();
+
+	serve_below_cycle(procs);
+	T_OK(collect_tree(30, NULL, &snap));
+	T_EQ(fake_backend->cmdline_reads, 2);
+	T_COMMAND(&snap, 30, "root", 4);
+	T_COMMAND(&snap, 40, "child", 5);
+	snapshot_free(&snap);
+}
+
+static void test_collect_filter_below_parent_cycle(void)
+{
+	fake_proc_t procs[4];
+	snapshot_t snap = fresh_snapshot();
+	regex_t filter;
+
+	serve_below_cycle(procs);
+	compile("^root$", &filter);
+	T_OK(collect_tree(0, &filter, &snap));
+	T_EQ(fake_backend->cmdline_reads, 4);
+	T_EQ(snap.matched, 1);
+	T_EQ(entry(&snap, 30)->matched, 1);
+	T_COMMAND(&snap, 30, "root", 4);
+	T_COMMAND(&snap, 40, "child", 5);
 	regfree(&filter);
 	snapshot_free(&snap);
 }
@@ -369,19 +539,23 @@ static void test_collect_reports_backend_errors(void)
 		fake_backend->failing = calls[i];
 		fake_backend->fail_code = EACCES;
 		fake_backend->fail_at = 2;
-		T_ERR(collect(fake_backend, 10, NULL, &snap), EACCES);
+		T_ERR(collect(fake_backend, &(collect_query_t){ .root = 10 },
+			      &snap),
+		      EACCES);
 	}
 
 	serve_family(procs);
 	fake_backend->failing = FAKE_READ_CMDLINE;
 	fake_backend->fail_code = ENOMEM;
 	compile("x", &filter);
-	T_ERR(collect(fake_backend, 0, &filter, &snap), ENOMEM);
+	T_ERR(collect(fake_backend, &(collect_query_t){ .filter = &filter },
+		      &snap),
+	      ENOMEM);
 	regfree(&filter);
 	snapshot_free(&snap);
 }
 
-static void test_read_commands_selected_only(void)
+static void test_collect_commands_selected_only(void)
 {
 	fake_proc_t procs[4];
 	snapshot_t snap = fresh_snapshot();
@@ -408,7 +582,7 @@ static void check_commands(const snapshot_t *snap, const char *last)
 	T_COMMAND(snap, 60, last, strlen(last));
 }
 
-static void test_read_commands_fresh_across_frames(void)
+static void test_collect_commands_fresh_across_frames(void)
 {
 	fake_proc_t procs[6];
 	snapshot_t snap = fresh_snapshot();
@@ -425,7 +599,7 @@ static void test_read_commands_fresh_across_frames(void)
 	snapshot_free(&snap);
 }
 
-static void test_read_commands_highlight(void)
+static void test_collect_commands_highlight(void)
 {
 	fake_proc_t procs[6];
 	snapshot_t snap = fresh_snapshot();
@@ -439,7 +613,7 @@ static void test_read_commands_highlight(void)
 	snapshot_free(&snap);
 }
 
-static void test_read_commands_errors(void)
+static void test_collect_commands_errors(void)
 {
 	fake_proc_t procs[6];
 	snapshot_t snap = fresh_snapshot();
@@ -449,10 +623,10 @@ static void test_read_commands_errors(void)
 	T_COMMAND(&snap, 20, "short", 5);
 	fake_backend->failing = FAKE_READ_CMDLINE;
 	fake_backend->fail_code = ENOMEM;
-	T_ERR(read_commands(fake_backend, LINUX_NAME_MAX, &snap), ENOMEM);
+	T_ERR(collect_tree(10, NULL, &snap), ENOMEM);
 
 	fake_backend->fail_code = EACCES;
-	T_OK(read_commands(fake_backend, LINUX_NAME_MAX, &snap));
+	T_OK(collect_tree(10, NULL, &snap));
 	for (size_t i = 0; i < snap.n; i++) {
 		T_EQ(snap.procs[i].cmdline.start, snap.procs[i].cmdline.end);
 	}
@@ -496,17 +670,17 @@ static void test_collect_keeps_other_snapshot_intact(void)
 	}
 
 	serve_commands(procs);
-	T_OK(collect(fake_backend, 10, NULL, &a));
+	T_OK(collect(fake_backend, &(collect_query_t){ .root = 10 }, &a));
 	const proc_t *table = a.procs;
 
 	serve(many, 300);
-	T_OK(collect(fake_backend, 1, NULL, &b));
+	T_OK(collect(fake_backend, &(collect_query_t){ .root = 1 }, &b));
 	T_EQ(b.n, 300);
 	const proc_t *other = b.procs;
 	memcpy(copy, b.procs, 300 * sizeof(*copy));
 
 	serve_commands(procs);
-	T_OK(collect(fake_backend, 10, NULL, &a));
+	T_OK(collect(fake_backend, &(collect_query_t){ .root = 10 }, &a));
 	T_EQ(a.n, 6);
 	T_CHECK(a.procs == table);
 	T_EQ(b.n, 300);
@@ -532,11 +706,17 @@ void collect_suite(void)
 	T_RUN(test_collect_without_match_keeps_table);
 	T_RUN(test_collect_filter_skips_self);
 	T_RUN(test_collect_filter_ignores_unreadable_and_empty);
+	T_RUN(test_collect_filter_reads_each_command_once);
+	T_RUN(test_collect_filter_keeps_own_command_under_match);
+	T_RUN(test_collect_filter_marks_nested_match);
+	T_RUN(test_collect_filter_tests_parent_cycle);
+	T_RUN(test_collect_commands_below_parent_cycle);
+	T_RUN(test_collect_filter_below_parent_cycle);
 	T_RUN(test_collect_reports_backend_errors);
-	T_RUN(test_read_commands_selected_only);
-	T_RUN(test_read_commands_fresh_across_frames);
-	T_RUN(test_read_commands_highlight);
-	T_RUN(test_read_commands_errors);
+	T_RUN(test_collect_commands_selected_only);
+	T_RUN(test_collect_commands_fresh_across_frames);
+	T_RUN(test_collect_commands_highlight);
+	T_RUN(test_collect_commands_errors);
 	T_RUN(test_collect_reuse_drops_stale_processes);
 	T_RUN(test_collect_keeps_other_snapshot_intact);
 }

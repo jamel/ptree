@@ -437,7 +437,8 @@ static void test_render_cpu_after_empty_frame(void)
 		.n = 6,
 		.uptime = 1000,
 	};
-	T_OK(collect(fake_backend, 999, NULL, &previous));
+	T_OK(collect(fake_backend, &(collect_query_t){ .root = 999 },
+		     &previous));
 	T_EQ(previous.matched, 0);
 	previous.sampled_at = (struct timespec){ .tv_sec = 9 };
 
@@ -448,7 +449,7 @@ static void test_render_cpu_after_empty_frame(void)
 	buff_free(frame);
 }
 
-/* Add a command line to snap as read_commands leaves it. */
+/* Add a command line to snap as collect leaves it. */
 static void set_command(snapshot_t *snap, pid_t pid, const char *text,
 			span_t name)
 {

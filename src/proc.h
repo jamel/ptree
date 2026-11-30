@@ -32,6 +32,7 @@ typedef struct {
 	/* matched, or a descendant of a matched process */
 	uint8_t selected : 1;
 	uint8_t usage_hidden : 1; /* CPU and RSS unreadable; 0 = readable */
+	uint8_t walked : 1; /* queued by collect's walk, which visits each once */
 	/* in the snapshot's commands; empty when unread, empty or unreadable */
 	span_t cmdline;
 	span_t name; /* the part of the command line to highlight */

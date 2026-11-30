@@ -118,8 +118,14 @@ static int print_snapshot(proc_backend_t *backend, const cli_opts_t *opts,
 			  snapshot_t *current, const snapshot_t *previous,
 			  buff_t **frame)
 {
-	int rv = collect(backend, opts->root,
-			 opts->use_filter ? &opts->filter : NULL, current);
+	const collect_query_t query = {
+		.root = opts->root,
+		.filter = opts->use_filter ? &opts->filter : NULL,
+		.self = getpid(),
+		.commands = view->format == FORMAT_TREE,
+		.name_max = name_max,
+	};
+	int rv = collect(backend, &query, current);
 	if (rv != 0) {
 		report("collect", rv);
 		return 1;
@@ -131,14 +137,6 @@ static int print_snapshot(proc_backend_t *backend, const cli_opts_t *opts,
 		}
 
 		return opts->watch ? 0 : 1;
-	}
-
-	if (view->format == FORMAT_TREE) {
-		rv = read_commands(backend, name_max, current);
-		if (rv != 0) {
-			report("read_commands", rv);
-			return 1;
-		}
 	}
 
 	rv = render(view, current, previous, frame);
