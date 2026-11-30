@@ -54,7 +54,7 @@ double cpu_usage(const proc_t *proc, const snapshot_t *previous, double uptime,
 	if (interval > 0) {
 		size_t index =
 			find_proc(previous->procs, previous->n, proc->pid);
-		if (index != SIZE_MAX) {
+		if (index != UINT32_MAX) {
 			const proc_t *old = &previous->procs[index];
 			/* A reused PID belongs to a different process, and a
 			 * hidden sample has no counters to subtract. */
@@ -212,7 +212,7 @@ static int print_branches(const proc_t *procs, const size_t *ancestors,
 	}
 
 	for (size_t i = 1; i < depth; i++) {
-		const char *branch = procs[ancestors[i]].sibling != SIZE_MAX ?
+		const char *branch = procs[ancestors[i]].sibling != UINT32_MAX ?
 					     " |  " :
 					     "    ";
 		int rv = print_string(branch, frame);
@@ -288,7 +288,7 @@ static int print_forest(const view_t *view, snapshot_t *current,
 	}
 
 	size_t depth = 0, root = 0;
-	for (size_t cur = nroots ? roots[0] : SIZE_MAX; cur != SIZE_MAX;) {
+	for (size_t cur = nroots ? roots[0] : UINT32_MAX; cur != UINT32_MAX;) {
 		const proc_t *proc = &procs[cur];
 		rv = print_usage(view, proc, previous, current->uptime,
 				 interval, frame);
@@ -306,13 +306,13 @@ static int print_forest(const view_t *view, snapshot_t *current,
 			return rv;
 		}
 
-		if (proc->child != SIZE_MAX) {
+		if (proc->child != UINT32_MAX) {
 			ancestors[depth++] = cur;
 			cur = proc->child;
 			continue;
 		}
 
-		while (depth > 0 && procs[cur].sibling == SIZE_MAX) {
+		while (depth > 0 && procs[cur].sibling == UINT32_MAX) {
 			cur = ancestors[--depth];
 		}
 
@@ -320,7 +320,7 @@ static int print_forest(const view_t *view, snapshot_t *current,
 			cur = procs[cur].sibling;
 		} else {
 			/* A root's sibling link belongs to its unselected parent. */
-			cur = ++root < nroots ? roots[root] : SIZE_MAX;
+			cur = ++root < nroots ? roots[root] : UINT32_MAX;
 		}
 	}
 
@@ -338,7 +338,7 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 		for (size_t i = 0; i < current->n; i++) {
 			size_t parent = procs[i].parent;
 			if (procs[i].matched &&
-			    (parent == SIZE_MAX || !procs[parent].selected)) {
+			    (parent == UINT32_MAX || !procs[parent].selected)) {
 				roots[nroots++] = i;
 			}
 		}

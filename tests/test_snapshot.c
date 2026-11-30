@@ -28,8 +28,8 @@ static void scanned(proc_t *procs, size_t n, snapshot_t *snap)
 
 static const proc_t *entry(const snapshot_t *snap, pid_t pid)
 {
-	size_t index = find_proc(snap->procs, snap->n, pid);
-	T_NE(index, SIZE_MAX);
+	uint32_t index = find_proc(snap->procs, snap->n, pid);
+	T_NE(index, UINT32_MAX);
 
 	return &snap->procs[index];
 }
@@ -39,7 +39,7 @@ static size_t children(const snapshot_t *snap, pid_t pid, pid_t *out)
 {
 	size_t n = 0;
 
-	for (size_t child = entry(snap, pid)->child; child != SIZE_MAX;
+	for (size_t child = entry(snap, pid)->child; child != UINT32_MAX;
 	     child = snap->procs[child].sibling) {
 		out[n++] = snap->procs[child].pid;
 	}
@@ -95,10 +95,10 @@ static void test_snapshot_find(void)
 	T_EQ(find_proc(procs, 3, 10), 0);
 	T_EQ(find_proc(procs, 3, 20), 1);
 	T_EQ(find_proc(procs, 3, 30), 2);
-	T_EQ(find_proc(procs, 3, 15), SIZE_MAX);
-	T_EQ(find_proc(procs, 3, 5), SIZE_MAX);
-	T_EQ(find_proc(procs, 3, 40), SIZE_MAX);
-	T_EQ(find_proc(procs, 0, 10), SIZE_MAX);
+	T_EQ(find_proc(procs, 3, 15), UINT32_MAX);
+	T_EQ(find_proc(procs, 3, 5), UINT32_MAX);
+	T_EQ(find_proc(procs, 3, 40), UINT32_MAX);
+	T_EQ(find_proc(procs, 0, 10), UINT32_MAX);
 }
 
 static void test_snapshot_find_parents(void)
@@ -108,9 +108,9 @@ static void test_snapshot_find_parents(void)
 
 	memcpy(procs, roots_table, sizeof(roots_table));
 	scanned(procs, ROOTS_N, &snap);
-	T_EQ(entry(&snap, 70)->parent, SIZE_MAX);
-	T_EQ(entry(&snap, 90)->parent, SIZE_MAX);
-	T_EQ(entry(&snap, 10)->parent, SIZE_MAX);
+	T_EQ(entry(&snap, 70)->parent, UINT32_MAX);
+	T_EQ(entry(&snap, 90)->parent, UINT32_MAX);
+	T_EQ(entry(&snap, 10)->parent, UINT32_MAX);
 	T_EQ(entry(&snap, 50)->parent, find_proc(procs, ROOTS_N, 40));
 	T_EQ(entry(&snap, 40)->parent, find_proc(procs, ROOTS_N, 20));
 	snapshot_free(&snap);
@@ -130,7 +130,7 @@ static void test_snapshot_link_orders(void)
 	scanned(procs, 4, &snap);
 	T_OK(link_children(&snap, 0));
 	T_PIDS(pids, children(&snap, 10, pids), 20, 30, 40);
-	T_EQ(entry(&snap, 40)->child, SIZE_MAX);
+	T_EQ(entry(&snap, 40)->child, UINT32_MAX);
 
 	T_OK(link_children(&snap, 1));
 	T_PIDS(pids, children(&snap, 10, pids), 30, 20, 40);

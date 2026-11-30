@@ -120,11 +120,14 @@ static int scan(proc_backend_t *backend, pid_t root, const regex_t *filter,
 			proc->matched = proc->pid == root;
 		} else if (proc->pid != self) {
 			/* ptree's own arguments contain the pattern. */
-			rv = matches_filter(backend, proc->pid, filter,
-					    &proc->matched, &snap->commands);
+			int match;
+			rv = matches_filter(backend, proc->pid, filter, &match,
+					    &snap->commands);
 			if (rv != 0) {
 				return rv;
 			}
+
+			proc->matched = match;
 		}
 
 		matched += (size_t)proc->matched;

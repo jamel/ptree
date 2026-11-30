@@ -6,6 +6,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/types.h>
 #include <time.h>
 
@@ -29,9 +30,9 @@ void snapshot_free(snapshot_t *snap);
 
 /* Sort a scanned table by PID for lookups, remembering each scan position. */
 void sort_procs(proc_t *procs, size_t n);
-/* The index of pid in a table sorted by sort_procs, or SIZE_MAX. */
-size_t find_proc(const proc_t *procs, size_t n, pid_t pid);
-/* Look up each process's parent once: SIZE_MAX for a missing or own PID. */
+/* The index of pid in a table sorted by sort_procs, or UINT32_MAX. */
+uint32_t find_proc(const proc_t *procs, size_t n, pid_t pid);
+/* Look up each process's parent once: UINT32_MAX for a missing or own PID. */
 void find_parents(snapshot_t *snap);
 /*
  * Rebuild the child lists from parent, in PID order or scan order, leaving

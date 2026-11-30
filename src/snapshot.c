@@ -31,7 +31,7 @@ void sort_procs(proc_t *procs, size_t n)
 	}
 }
 
-size_t find_proc(const proc_t *procs, size_t n, pid_t pid)
+uint32_t find_proc(const proc_t *procs, size_t n, pid_t pid)
 {
 	size_t low = 0, high = n;
 
@@ -46,7 +46,7 @@ size_t find_proc(const proc_t *procs, size_t n, pid_t pid)
 		}
 	}
 
-	return SIZE_MAX;
+	return UINT32_MAX;
 }
 
 void find_parents(snapshot_t *snap)
@@ -55,7 +55,7 @@ void find_parents(snapshot_t *snap)
 
 	for (size_t i = 0; i < snap->n; i++) {
 		size_t parent = find_proc(procs, snap->n, procs[i].ppid);
-		procs[i].parent = parent == i ? SIZE_MAX : parent;
+		procs[i].parent = parent == i ? UINT32_MAX : parent;
 	}
 }
 
@@ -73,15 +73,15 @@ int link_children(snapshot_t *snap, int scan_order)
 	snap->queue.len = n * sizeof(*queue);
 	for (size_t i = 0; i < n; i++) {
 		queue[scan_order ? procs[i].order : i] = i;
-		procs[i].child = SIZE_MAX;
+		procs[i].child = UINT32_MAX;
 	}
 
 	/* Link back to front so that each child list follows the queue. */
 	for (size_t i = n; i-- > 0;) {
 		size_t child = queue[i];
 		size_t parent = procs[child].parent;
-		procs[child].sibling = SIZE_MAX;
-		if (parent != SIZE_MAX) {
+		procs[child].sibling = UINT32_MAX;
+		if (parent != UINT32_MAX) {
 			procs[child].sibling = procs[parent].child;
 			procs[parent].child = child;
 		}
@@ -106,7 +106,7 @@ void select_procs(snapshot_t *snap)
 
 	while (head < tail) {
 		size_t cur = queue[head++];
-		for (size_t child = procs[cur].child; child != SIZE_MAX;
+		for (size_t child = procs[cur].child; child != UINT32_MAX;
 		     child = procs[child].sibling) {
 			if (!procs[child].selected) {
 				procs[child].selected = 1;
