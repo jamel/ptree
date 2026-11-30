@@ -1,6 +1,7 @@
 /*
  * A backend for tests that serves a process table the test fills in. Link
- * tests/fake_backend.c in place of the real backend.
+ * tests/fake_backend.c in place of the real backend. It has no open or close:
+ * tests fill fake_backend and pass it to the calls under test.
  */
 
 #pragma once
@@ -27,13 +28,12 @@ typedef struct {
 /*
  * The failing call sets errno to EINTR and returns fail_code, so a report
  * that read errno instead of the returned code would show. procs and n may
- * change between scans. proc_backend_close does nothing.
+ * change between scans.
  */
 struct proc_backend {
 	fake_proc_t *procs;
 	size_t n;
 	size_t next;
-	proc_system_t sys;
 	double uptime;
 	fake_call_t failing;
 	int fail_code;
@@ -41,5 +41,5 @@ struct proc_backend {
 	size_t cmdline_reads;
 };
 
-/* The backend proc_backend_open hands out. */
+/* The one fake backend, which each test fills before its calls. */
 extern proc_backend_t *fake_backend;

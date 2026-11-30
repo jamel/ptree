@@ -1,6 +1,25 @@
+#define _POSIX_C_SOURCE 200809L
+
+#include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "collect.h"
+#include "fake_backend.h"
+#include "mem.h"
 #include "render.h"
+#include "snapshot.h"
 #include "suites.h"
 #include "test.h"
+
+/* PID width 7 and CPU width 5. */
+static const proc_system_t sys = {
+	.ncores = 8,
+	.pid_min = 1,
+	.pid_max = 4194304,
+	.name_max = 15,
+};
 
 static const char *size_text(uint64_t bytes, char *text, size_t size)
 {
@@ -86,9 +105,524 @@ static void test_render_cpu_usage(void)
 	T_NEAR(cpu_usage(&proc, &previous, 900, 0), 0.0, 1e-9);
 }
 
+/* Each process started at 900 s and used 10 s, with 400K RSS. */
+static void fill(proc_t *procs, size_t n)
+{
+	for (size_t i = 0; i < n; i++) {
+		procs[i].start_ns = 900000000000ULL;
+		procs[i].utime_ns = 10000000000ULL;
+		procs[i].rss_bytes = 409600;
+		strcpy(procs[i].comm, "process");
+	}
+}
+
+/* Sort, link and select a scanned table as collect does, at 1000 s since
+ * boot and 10 s on the sampling clock. */
+static void scan(proc_t *procs, size_t n, snapshot_t *snap)
+{
+	*snap = (snapshot_t){
+		.procs = procs,
+		.n = n,
+		.uptime = 1000,
+		.sampled_at = { .tv_sec = 10 },
+	};
+
+	sort_procs(procs, n);
+	find_parents(snap);
+	T_OK(link_children(snap, 0));
+	select_procs(snap);
+}
+
+/* Render snap into a fresh frame and return the text. */
+static const char *print(format_t format, int color, snapshot_t *snap,
+			 const snapshot_t *previous, buff_t *frame)
+{
+	view_t view;
+
+	buff_free(frame);
+	view_init(format, color, &sys, &view);
+	T_OK(render(&view, snap, previous, frame));
+	T_CHECK(frame->data != NULL);
+	T_EQ(strlen(frame->data), frame->len);
+
+	return frame->data;
+}
+
+/* Copy text without its SGR sequences into out. */
+static const char *strip_sgr(const char *text, buff_t *out)
+{
+	T_OK(buff_reserve(out, strlen(text) + 1));
+	out->len = 0;
+	while (*text) {
+		if (text[0] == '\033' && text[1] == '[') {
+			size_t length = 2 + strspn(text + 2, "0123456789;");
+			if (text[length] == 'm') {
+				text += length + 1;
+				continue;
+			}
+		}
+
+		out->data[out->len++] = *text++;
+	}
+
+	out->data[out->len] = '\0';
+
+	return out->data;
+}
+
+/*
+ * Matched roots in a shuffled scan: 90 under the missing 900, 40 under its
+ * unmatched parent 20, 10 above both 20 and 40, and 70 its own parent.
+ */
+static void overlapping(proc_t procs[7], snapshot_t *snap)
+{
+	const proc_t table[] = {
+		{ .pid = 60, .ppid = 20 },
+		{ .pid = 90, .ppid = 900, .matched = 1 },
+		{ .pid = 40, .ppid = 20, .matched = 1 },
+		{ .pid = 20, .ppid = 10 },
+		{ .pid = 10, .matched = 1 },
+		{ .pid = 50, .ppid = 40 },
+		{ .pid = 70, .ppid = 70, .matched = 1 },
+	};
+
+	memcpy(procs, table, sizeof(table));
+	fill(procs, 7);
+	scan(procs, 7, snap);
+}
+
+static void test_render_lists_in_discovery_order(void)
+{
+	proc_t procs[7];
+	snapshot_t snap;
+	buff_t frame = { 0 };
+
+	overlapping(procs, &snap);
+	T_STREQ(print(FORMAT_LINES, 0, &snap, NULL, &frame),
+		"90\n40\n10\n70\n50\n20\n60\n");
+	snapshot_free(&snap);
+
+	overlapping(procs, &snap);
+	T_STREQ(print(FORMAT_COMMA, 0, &snap, NULL, &frame),
+		"90,40,10,70,50,20,60\n");
+	snapshot_free(&snap);
+	buff_free(&frame);
+}
+
+static void test_render_tree_sorts_branches(void)
+{
+	proc_t procs[7];
+	snapshot_t snap;
+	buff_t frame = { 0 };
+
+	overlapping(procs, &snap);
+	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame),
+		"    PID  %CPU   RSS COMMAND\n"
+		"     10  10.0  400K [process]\n"
+		"     20  10.0  400K  \\_ [process]\n"
+		"     40  10.0  400K      \\_ [process]\n"
+		"     50  10.0  400K      |   \\_ [process]\n"
+		"     60  10.0  400K      \\_ [process]\n"
+		"     70  10.0  400K [process]\n"
+		"     90  10.0  400K [process]\n");
+	snapshot_free(&snap);
+	buff_free(&frame);
+}
+
+/* A PID the scan reported twice is listed twice, without looping. */
+static void test_render_lists_repeated_pid(void)
+{
+	proc_t procs[] = {
+		{ .pid = 20, .ppid = 10 },
+		{ .pid = 10, .matched = 1 },
+		{ .pid = 20, .ppid = 10 },
+		{ .pid = 30, .ppid = 20 },
+	};
+	snapshot_t snap;
+	buff_t frame = { 0 };
+
+	scan(procs, 4, &snap);
+	T_STREQ(print(FORMAT_LINES, 0, &snap, NULL, &frame),
+		"10\n20\n20\n30\n");
+	snapshot_free(&snap);
+	buff_free(&frame);
+}
+
+static void test_render_roots_skip_unselected_siblings(void)
+{
+	proc_t procs[] = {
+		{ .pid = 10 },
+		{ .pid = 20, .ppid = 10, .matched = 1 },
+		{ .pid = 30, .ppid = 10 },
+		{ .pid = 40, .ppid = 10, .matched = 1 },
+		{ .pid = 50, .ppid = 20 },
+	};
+	snapshot_t snap;
+	buff_t frame = { 0 };
+
+	scan(procs, 5, &snap);
+	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame),
+		"    PID  %CPU   RSS COMMAND\n"
+		"     20   0.0     0 []\n"
+		"     50   0.0     0  \\_ []\n"
+		"     40   0.0     0 []\n");
+	snapshot_free(&snap);
+	buff_free(&frame);
+}
+
+static void test_render_hidden_usage(void)
+{
+	proc_t procs[] = {
+		{ .pid = 10, .matched = 1 },
+		{ .pid = 20, .ppid = 10 },
+	};
+	snapshot_t snap;
+	buff_t frame = { 0 };
+
+	fill(procs, 2);
+	procs[1].usage_hidden = 1;
+	scan(procs, 2, &snap);
+	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame),
+		"    PID  %CPU   RSS COMMAND\n"
+		"     10  10.0  400K [process]\n"
+		"     20     -     -  \\_ [process]\n");
+	T_CONTAINS(print(FORMAT_TREE, 1, &snap, NULL, &frame),
+		   "\033[36m     20\033[0m     -     - ");
+	snapshot_free(&snap);
+	buff_free(&frame);
+}
+
+/* Roots 10 to 60, where 40 also used 1 s of system time. */
+static void flat(proc_t procs[6], snapshot_t *snap)
+{
+	for (size_t i = 0; i < 6; i++) {
+		procs[i] = (proc_t){ .pid = (pid_t)(i + 1) * 10, .matched = 1 };
+	}
+
+	fill(procs, 6);
+	procs[3].stime_ns = 1000000000ULL;
+	scan(procs, 6, snap);
+}
+
+/* Check each row's %CPU in a plain tree of n rows. */
+static void check_cpu(const char *text, const double *expected, size_t n)
+{
+	const char *row = strchr(text, '\n');
+
+	for (size_t i = 0; i < n; i++) {
+		double cpu;
+		T_CHECK(row != NULL);
+		T_EQ(sscanf(row + 1, "%*d %lf", &cpu), 1);
+		T_NEAR(cpu, expected[i], 1e-9);
+		row = strchr(row + 1, '\n');
+	}
+
+	T_CHECK(row != NULL && row[1] == '\0');
+}
+
+/*
+ * The previous sample, 1 s before flat's: 10 used 1 s since, 20 restarted,
+ * 30's user time and 40's system time went backwards, 50 was hidden, and 60
+ * used 0.5 s.
+ */
+static void test_render_cpu_history(void)
+{
+	proc_t old[] = {
+		{
+			.pid = 10,
+			.start_ns = 900000000000ULL,
+			.utime_ns = 9000000000ULL,
+		},
+		{
+			.pid = 20,
+			.start_ns = 899990000000ULL,
+			.utime_ns = 9000000000ULL,
+		},
+		{
+			.pid = 30,
+			.start_ns = 900000000000ULL,
+			.utime_ns = 10010000000ULL,
+		},
+		{
+			.pid = 40,
+			.start_ns = 900000000000ULL,
+			.utime_ns = 9000000000ULL,
+			.stime_ns = 1010000000ULL,
+		},
+		{
+			.pid = 50,
+			.start_ns = 900000000000ULL,
+			.utime_ns = 9000000000ULL,
+			.usage_hidden = 1,
+		},
+		{
+			.pid = 60,
+			.start_ns = 900000000000ULL,
+			.utime_ns = 9500000000ULL,
+		},
+	};
+	snapshot_t previous = {
+		.procs = old,
+		.n = 6,
+		.sampled_at = { .tv_sec = 9 },
+	};
+	static const double interval[] = { 100, 10, 10, 11, 10, 50 };
+	static const double lifetime[] = { 10, 10, 10, 11, 10, 10 };
+	proc_t procs[6];
+	snapshot_t snap;
+	buff_t frame = { 0 };
+
+	flat(procs, &snap);
+	check_cpu(print(FORMAT_TREE, 0, &snap, &previous, &frame), interval, 6);
+	check_cpu(print(FORMAT_TREE, 0, &snap, NULL, &frame), lifetime, 6);
+
+	previous.n = 0;
+	check_cpu(print(FORMAT_TREE, 0, &snap, &previous, &frame), lifetime, 6);
+
+	previous.n = 6;
+	previous.sampled_at = snap.sampled_at;
+	check_cpu(print(FORMAT_TREE, 0, &snap, &previous, &frame), lifetime, 6);
+	snapshot_free(&snap);
+	buff_free(&frame);
+}
+
+/* A frame without matches still keeps the whole table as the next previous. */
+static void test_render_cpu_after_empty_frame(void)
+{
+	static const pid_t pids[] = { 60, 20, 40, 10, 50, 30 };
+	static const double expected[] = { 900, 800, 700, 700, 500, 400 };
+	fake_proc_t table[6];
+	snapshot_t previous = { 0 };
+	proc_t procs[6];
+	snapshot_t snap;
+	buff_t frame = { 0 };
+
+	for (size_t i = 0; i < 6; i++) {
+		table[i] = (fake_proc_t){
+			.proc = {
+				.pid = pids[i],
+				.start_ns = 900000000000ULL,
+				.utime_ns = (uint64_t)pids[i] * 100000000,
+			},
+		};
+	}
+
+	*fake_backend = (proc_backend_t){
+		.procs = table,
+		.n = 6,
+		.uptime = 1000,
+	};
+	T_OK(collect(fake_backend, 999, NULL, &previous));
+	T_EQ(previous.matched, 0);
+	previous.sampled_at = (struct timespec){ .tv_sec = 9 };
+
+	flat(procs, &snap);
+	check_cpu(print(FORMAT_TREE, 0, &snap, &previous, &frame), expected, 6);
+	snapshot_free(&previous);
+	snapshot_free(&snap);
+	buff_free(&frame);
+}
+
+/* Add a command line to snap as read_commands leaves it. */
+static void set_command(snapshot_t *snap, pid_t pid, const char *text,
+			command_name_t name)
+{
+	proc_t *proc = &snap->procs[find_proc(snap->procs, snap->n, pid)];
+	size_t len = strlen(text);
+
+	proc->cmdline = snap->commands.len;
+	proc->cmdline_len = len;
+	proc->name = name;
+	T_OK(buff_reserve(&snap->commands, snap->commands.len + len + 1));
+	memcpy(snap->commands.data + snap->commands.len, text, len + 1);
+	snap->commands.len += len + 1;
+}
+
+/*
+ * flat's roots with command lines: 5000 x's and " tail" (10), "short" (20),
+ * none for 30 and 40, a newline (50), and "before" with "ore" as its name
+ * (60).
+ */
+static void commands(proc_t procs[6], char *xs, snapshot_t *snap)
+{
+	flat(procs, snap);
+	memset(xs, 'x', 5000);
+	strcpy(xs + 5000, " tail");
+	set_command(snap, 10, xs, (command_name_t){ .end = 5000 });
+	set_command(snap, 20, "short", (command_name_t){ .end = 5 });
+	set_command(snap, 50, "line\nbreak", (command_name_t){ .end = 10 });
+	set_command(snap, 60, "before",
+		    (command_name_t){ .start = 3, .end = 6 });
+}
+
+static void test_render_commands(void)
+{
+	static char xs[5006];
+	static char expected[6000];
+	proc_t procs[6];
+	snapshot_t snap;
+	buff_t frame = { 0 };
+
+	commands(procs, xs, &snap);
+	snprintf(expected, sizeof(expected),
+		 "    PID  %%CPU   RSS COMMAND\n"
+		 "     10  10.0  400K %s\n"
+		 "     20  10.0  400K short\n"
+		 "     30  10.0  400K [process]\n"
+		 "     40  11.0  400K [process]\n"
+		 "     50  10.0  400K line?break\n"
+		 "     60  10.0  400K before\n",
+		 xs);
+	T_STREQ(print(FORMAT_TREE, 0, &snap, NULL, &frame), expected);
+	snapshot_free(&snap);
+	buff_free(&frame);
+}
+
+static void test_render_highlight(void)
+{
+	static char xs[5006];
+	proc_t procs[6];
+	snapshot_t snap;
+	buff_t plain = { 0 };
+	buff_t frame = { 0 };
+	buff_t stripped = { 0 };
+
+	commands(procs, xs, &snap);
+	print(FORMAT_TREE, 0, &snap, NULL, &plain);
+	const char *text = print(FORMAT_TREE, 1, &snap, NULL, &frame);
+	T_CONTAINS(text, "\033[97mshort\033[0m");
+	T_CONTAINS(text, "[\033[97mprocess\033[0m]");
+	T_CONTAINS(text, "\033[90mbef\033[97more\033[0m");
+	T_STREQ(strip_sgr(text, &stripped), plain.data);
+	snapshot_free(&snap);
+	buff_free(&plain);
+	buff_free(&frame);
+	buff_free(&stripped);
+}
+
+/* CPU over a 100 s interval, with 800 as the maximum. */
+static void test_render_usage_color_thresholds(void)
+{
+	static const struct {
+		unsigned cpu;
+		unsigned mib;
+		int cpu_color;
+		int mem_color;
+		const char *rss;
+	} cases[] = {
+		{ 0, 0, 32, 32, "0" },
+		{ 49, 99, 32, 32, "99M" },
+		{ 50, 100, 33, 33, "100M" },
+		{ 89, 1023, 33, 33, "1023M" },
+		{ 90, 1024, 31, 31, "1.0G" },
+		{ 200, 4096, 31, 31, "4.0G" },
+		{ 0, 1024, 32, 31, "1.0G" },
+		{ 90, 0, 31, 32, "0" },
+		{ 100, 100, 31, 33, "100M" },
+		{ 800, 1024 * 1024, 31, 31, "1.0T" },
+	};
+	buff_t frame = { 0 };
+	buff_t stripped = { 0 };
+
+	for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); i++) {
+		proc_t old = { .pid = 10, .matched = 1, .start_ns = 1 };
+		proc_t proc = old;
+		proc.utime_ns = 1000000000ULL * cases[i].cpu;
+		proc.rss_bytes = (uint64_t)cases[i].mib << 20;
+		strcpy(proc.comm, "process");
+		const snapshot_t previous = {
+			.procs = &old,
+			.n = 1,
+			.sampled_at = { .tv_sec = 1 },
+		};
+		snapshot_t snap;
+		scan(&proc, 1, &snap);
+		snap.sampled_at.tv_sec = 101;
+
+		char colored[64];
+		char plain[128];
+		snprintf(colored, sizeof(colored),
+			 "\033[%dm%5.1f\033[0m \033[%dm%5s\033[0m",
+			 cases[i].cpu_color, (double)cases[i].cpu,
+			 cases[i].mem_color, cases[i].rss);
+		snprintf(plain, sizeof(plain),
+			 "    PID  %%CPU   RSS COMMAND\n"
+			 "     10 %5.1f %5s [process]\n",
+			 (double)cases[i].cpu, cases[i].rss);
+		const char *text =
+			print(FORMAT_TREE, 1, &snap, &previous, &frame);
+		T_CONTAINS(text, colored);
+		T_STREQ(strip_sgr(text, &stripped), plain);
+		snapshot_free(&snap);
+	}
+
+	buff_free(&frame);
+	buff_free(&stripped);
+}
+
+static void test_render_reused_frame_has_no_stale_text(void)
+{
+	proc_t procs[7];
+	proc_t one = { .pid = 10, .matched = 1 };
+	snapshot_t tree;
+	snapshot_t list;
+	view_t view;
+	buff_t frame = { 0 };
+
+	overlapping(procs, &tree);
+	view_init(FORMAT_TREE, 0, &sys, &view);
+	T_OK(render(&view, &tree, NULL, &frame));
+	T_CHECK(frame.len > 3);
+
+	frame.len = 0;
+	scan(&one, 1, &list);
+	view_init(FORMAT_LINES, 0, &sys, &view);
+	T_OK(render(&view, &list, NULL, &frame));
+	T_EQ(frame.len, 3);
+	T_STREQ(frame.data, "10\n");
+	snapshot_free(&tree);
+	snapshot_free(&list);
+	buff_free(&frame);
+}
+
+static void test_redraw_restores_caller_locale(void)
+{
+	locale_t caller = newlocale(LC_CTYPE_MASK, "C", (locale_t)0);
+	locale_t display = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
+	char *text = NULL;
+	size_t size = 0;
+
+	T_CHECK(caller != (locale_t)0);
+	T_CHECK(display != (locale_t)0);
+	FILE *out = open_memstream(&text, &size);
+	T_CHECK(out != NULL);
+
+	locale_t original = uselocale(caller);
+	redraw("é界é", 24, 80, 0, display, out);
+	locale_t after = uselocale(original);
+	T_CHECK(after == caller);
+	T_EQ(fclose(out), 0);
+	T_STREQ(text, "\033[H\033[Jé界é");
+	free(text);
+	freelocale(display);
+	freelocale(caller);
+}
+
 void render_suite(void)
 {
 	T_RUN(test_render_sizes);
 	T_RUN(test_render_usage_colors);
 	T_RUN(test_render_cpu_usage);
+	T_RUN(test_render_lists_in_discovery_order);
+	T_RUN(test_render_tree_sorts_branches);
+	T_RUN(test_render_lists_repeated_pid);
+	T_RUN(test_render_roots_skip_unselected_siblings);
+	T_RUN(test_render_hidden_usage);
+	T_RUN(test_render_cpu_history);
+	T_RUN(test_render_cpu_after_empty_frame);
+	T_RUN(test_render_commands);
+	T_RUN(test_render_highlight);
+	T_RUN(test_render_usage_color_thresholds);
+	T_RUN(test_render_reused_frame_has_no_stale_text);
+	T_RUN(test_redraw_restores_caller_locale);
 }

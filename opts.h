@@ -5,26 +5,20 @@
 #pragma once
 
 #include <regex.h>
-#include <stddef.h>
 #include <sys/types.h>
 #include <time.h>
 
 #include "render.h"
 
+/* What the user typed. */
 typedef struct {
 	pid_t root;
 	const char *root_arg; /* -p as given, for errors */
 	format_t format;
-	int color;
 	int use_filter;
 	regex_t filter;
 	int watch;
 	struct timespec interval;
-	/* System values, read once per run by read_system. pid_min checks -p;
-	 * the rest is for tree output. */
-	int pid_min;
-	int pid_width, cpu_width, mem_width;
-	size_t name_max;
 } cli_opts_t;
 
 typedef enum {

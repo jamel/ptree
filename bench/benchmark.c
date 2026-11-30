@@ -1,9 +1,17 @@
 #define _POSIX_C_SOURCE 200809L
-#define _XOPEN_SOURCE 700
 
-#define main ptree_main
-#include "../ptree.c"
-#undef main
+#include <locale.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "collect.h"
+#include "mem.h"
+#include "proc.h"
+#include "render.h"
+#include "snapshot.h"
 
 #define SYNTHETIC_PID 100000000
 
@@ -57,6 +65,7 @@ int main(int argc, char **argv)
 
 	proc_t self = { .pid = getpid() };
 	buff_t buff = { 0 };
+	buff_t frame = { 0 };
 	strcpy(self.comm, "benchmark");
 
 	proc_backend_t *backend;
@@ -66,11 +75,9 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
-	cli_opts_t inputs = {
-		.format = strcmp(mode, "list") == 0 ? FORMAT_LINES :
-						      FORMAT_TREE,
-	};
-	read_system(&sys, &inputs);
+	view_t view;
+	view_init(strcmp(mode, "list") == 0 ? FORMAT_LINES : FORMAT_TREE, 0,
+		  &sys, &view);
 
 	rv = proc_uptime(backend, &current.uptime);
 	if (rv != 0) {
@@ -104,7 +111,7 @@ int main(int argc, char **argv)
 		for (size_t i = 0; i < n; i++) {
 			redraw("\033[1mPID %CPU %MEM COMMAND\033[0m\n"
 			       "123 0.0 0.0 /path/é界é --argument\n",
-			       1, display_locale);
+			       24, 80, 1, display_locale, stdout);
 		}
 		if (display_locale) {
 			freelocale(display_locale);
@@ -116,9 +123,14 @@ int main(int argc, char **argv)
 		result = link_children(&current, 0);
 		if (result == 0) {
 			select_procs(&current);
-			result = print_trees(
-				sink, &inputs, &current,
-				strcmp(mode, "watch") == 0 ? &previous : NULL);
+			result = render(&view, &current,
+					strcmp(mode, "watch") == 0 ? &previous :
+								     NULL,
+					&frame);
+		}
+
+		if (result == 0) {
+			fwrite(frame.data, 1, frame.len, sink);
 		}
 	} else {
 		result = 2;
@@ -136,6 +148,7 @@ int main(int argc, char **argv)
 
 	fclose(sink);
 	buff_free(&buff);
+	buff_free(&frame);
 	snapshot_free(&current);
 	proc_backend_close(backend);
 	free(procs);

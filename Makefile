@@ -41,8 +41,6 @@ UTEST_OS_SRC := \
 TEST_PROGRAMS := \
 	tests/utest \
 	tests/utest-os \
-	tests/snapshot \
-	tests/render \
 	tests/sleep \
 	tests/a-very-long-sleeper-name
 
@@ -84,12 +82,6 @@ tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h tests/fake_backend.h $(LIB
 
 tests/utest-os: $(UTEST_OS_SRC) tests/test.h tests/suites.h mem.o $(BACKEND:.c=.o) $(HEADERS)
 	$(CC) $(CFLAGS) -I. -o $@ $(UTEST_OS_SRC) mem.o $(BACKEND:.c=.o) $(LDLIBS)
-
-tests/snapshot: tests/snapshot.c tests/fake_backend.c tests/fake_backend.h ptree.c $(LIB_OBJ) $(HEADERS)
-	$(CC) $(CFLAGS) -I. -o $@ $< tests/fake_backend.c $(LIB_OBJ)
-
-tests/render: tests/render.c ptree.c $(LIB_OBJ) $(HEADERS) $(BACKEND)
-	$(CC) $(CFLAGS) -I. -o $@ $< $(LIB_OBJ) $(BACKEND)
 
 tests/sleep tests/a-very-long-sleeper-name: tests/sleeper.c
 	$(CC) $(CFLAGS) -o $@ $<

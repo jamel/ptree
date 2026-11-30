@@ -73,8 +73,7 @@ class TreeTests(unittest.TestCase):
             with open("/proc/sys/kernel/pid_max") as file:
                 pid_max = int(file.read())
         self.pid_width = max(3, len(str(pid_max - 1)))
-        self.max_cpu = os.sysconf("SC_NPROCESSORS_ONLN") * 100
-        self.cpu_width = len(f"{self.max_cpu:.1f}")
+        self.cpu_width = len(f"{os.sysconf('SC_NPROCESSORS_ONLN') * 100:.1f}")
         self.header = (f"{'PID':>{self.pid_width}} {'%CPU':>{self.cpu_width}} "
                        f"{'RSS':>5} COMMAND")
 
@@ -197,27 +196,6 @@ class TreeTests(unittest.TestCase):
                     proc.wait(timeout=2)
                     proc.stdin.close()
                     proc.stdout.close()
-
-    def test_usage_colors_change_at_thresholds(self):
-        """Change colors at CPU and memory usage thresholds"""
-        # Render controlled snapshots without burning CPU or allocating RAM.
-        binary = str(TESTS / "render")
-        # RSS is given in MiB.
-        for cpu, mem, cpu_color, mem_color, rss in (
-                (0, 0, 32, 32, "0"), (49, 99, 32, 32, "99M"),
-                (50, 100, 33, 33, "100M"), (89, 1023, 33, 33, "1023M"),
-                (90, 1024, 31, 31, "1.0G"), (200, 4096, 31, 31, "4.0G"),
-                (0, 1024, 32, 31, "1.0G"), (90, 0, 31, 32, "0"),
-                (100, 100, 31, 33, "100M"),
-                (self.max_cpu, 1024 * 1024, 31, 31, "1.0T")):
-            with self.subTest(cpu=cpu, mem=mem):
-                output = subprocess.check_output([binary, str(cpu), str(mem)],
-                                                 text=True, timeout=3)
-                self.assertIn(f"\x1b[{cpu_color}m{cpu:{self.cpu_width}.1f}\x1b[0m "
-                              f"\x1b[{mem_color}m{rss:>5}\x1b[0m", output)
-                header, row = self.plain(output).splitlines()
-                self.assertEqual(header, self.header)
-                self.assertEqual(row.index(binary), header.index("COMMAND"))
 
     def test_terminal_pid_lists_remain_plain(self):
         """Print PID lists in plain text even on a terminal"""

@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+
 #include <errno.h>
 #include <getopt.h>
 #include <math.h>
@@ -133,7 +135,7 @@ parse_result_t parse_opts(int argc, char **argv, cli_opts_t *opts)
 	} else {
 		char *end;
 		long v = strtol(pid_arg, &end, 10);
-		/* main checks the low end once read_system knows it. */
+		/* main checks the low end against the backend's pid_min. */
 		if (end == pid_arg || *end != '\0' || v < 0 || v > INT32_MAX) {
 			fprintf(stderr, "invalid pid: %s\n", pid_arg);
 			return PARSE_ERROR;

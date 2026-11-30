@@ -1,8 +1,18 @@
+#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+
+#include <ctype.h>
 #include <inttypes.h>
+#include <limits.h>
+#include <locale.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
+#include <wchar.h>
 
+#include "mem.h"
 #include "render.h"
+#include "snapshot.h"
 
 const char *usage_color(double value, double yellow, double red)
 {
@@ -69,4 +79,368 @@ double cpu_usage(const proc_t *proc, const snapshot_t *previous, double uptime,
 				      (double)proc->stime_ns) /
 				     1e9 / elapsed :
 			     0;
+}
+
+void view_init(format_t format, int color, const proc_system_t *sys,
+	       view_t *view)
+{
+	*view = (view_t){
+		.format = format,
+		.color = color,
+		.pid_width = snprintf(NULL, 0, "%d", sys->pid_max - 1),
+		.cpu_width = snprintf(NULL, 0, "%.1f", sys->ncores * 100.0),
+		.mem_width = (int)strlen("1023K"), /* widest below 1024T */
+	};
+
+	if (view->pid_width < 3) {
+		view->pid_width = 3;
+	}
+}
+
+static int print_string(const char *text, buff_t *frame)
+{
+	return buff_append(frame, text, strlen(text));
+}
+
+/* Keep text on one display line, including in terminal watch mode: control
+ * characters become '?'. */
+static int print_text(const char *text, size_t n, buff_t *frame)
+{
+	size_t start = 0;
+
+	for (size_t i = 0; i < n; i++) {
+		if (!iscntrl((unsigned char)text[i])) {
+			continue;
+		}
+
+		int rv = buff_append(frame, text + start, i - start);
+		if (rv != 0) {
+			return rv;
+		}
+
+		rv = buff_append(frame, "?", 1);
+		if (rv != 0) {
+			return rv;
+		}
+
+		start = i + 1;
+	}
+
+	return buff_append(frame, text + start, n - start);
+}
+
+/* Print a command, dimming what precedes its name and brightening the name. */
+static int print_command(const char *command, size_t n, command_name_t name,
+			 int color, buff_t *frame)
+{
+	if (!color) {
+		return print_text(command, n, frame);
+	}
+
+	if (name.start) {
+		int rv = print_string("\033[90m", frame);
+		if (rv != 0) {
+			return rv;
+		}
+
+		rv = print_text(command, name.start, frame);
+		if (rv != 0) {
+			return rv;
+		}
+	}
+
+	int rv = print_string("\033[97m", frame);
+	if (rv != 0) {
+		return rv;
+	}
+
+	rv = print_text(command + name.start, name.end - name.start, frame);
+	if (rv != 0) {
+		return rv;
+	}
+
+	rv = print_string("\033[0m", frame);
+	if (rv != 0) {
+		return rv;
+	}
+
+	return print_text(command + name.end, n - name.end, frame);
+}
+
+/* Print a row's PID, %CPU and RSS columns. */
+static int print_usage(const view_t *view, const proc_t *proc,
+		       const snapshot_t *previous, double uptime,
+		       double interval, buff_t *frame)
+{
+	int color = view->color;
+	const char *reset = color ? "\033[0m" : "";
+
+	if (proc->usage_hidden) {
+		return buff_printf(frame, "%s%*d%s %*s %*s ",
+				   color ? "\033[36m" : "", view->pid_width,
+				   (int)proc->pid, reset, view->cpu_width, "-",
+				   view->mem_width, "-");
+	}
+
+	double cpu = cpu_usage(proc, previous, uptime, interval);
+	uint64_t bytes = proc->rss_bytes;
+	const char *cpu_color = color ? usage_color(cpu, 50, 90) : "";
+	const char *mem_color =
+		color ? usage_color((double)bytes, 100 << 20, 1 << 30) : "";
+	char rss[16];
+	format_size(rss, sizeof(rss), bytes);
+
+	return buff_printf(frame, "%s%*d%s %s%*.1f%s %s%*s%s ",
+			   color ? "\033[36m" : "", view->pid_width,
+			   (int)proc->pid, reset, cpu_color, view->cpu_width,
+			   cpu, reset, mem_color, view->mem_width, rss, reset);
+}
+
+/* Print the branches from a row's ancestors down to it. */
+static int print_branches(const proc_t *procs, const size_t *ancestors,
+			  size_t depth, int color, buff_t *frame)
+{
+	if (!depth) {
+		return 0;
+	}
+
+	if (color) {
+		int rv = print_string("\033[2m", frame);
+		if (rv != 0) {
+			return rv;
+		}
+	}
+
+	for (size_t i = 1; i < depth; i++) {
+		const char *branch = procs[ancestors[i]].sibling != SIZE_MAX ?
+					     " |  " :
+					     "    ";
+		int rv = print_string(branch, frame);
+		if (rv != 0) {
+			return rv;
+		}
+	}
+
+	return buff_printf(frame, " \\_ %s", color ? "\033[0m" : "");
+}
+
+/* End a row with its command line, or [comm] when that is empty or
+ * unreadable. */
+static int print_command_line(const snapshot_t *current, const proc_t *proc,
+			      int color, buff_t *frame)
+{
+	if (proc->cmdline_len) {
+		int rv = print_command(current->commands.data + proc->cmdline,
+				       proc->cmdline_len, proc->name, color,
+				       frame);
+		if (rv != 0) {
+			return rv;
+		}
+
+		return buff_append(frame, "\n", 1);
+	}
+
+	size_t length = strlen(proc->comm);
+	int rv = buff_append(frame, "[", 1);
+	if (rv != 0) {
+		return rv;
+	}
+
+	rv = print_command(proc->comm, length,
+			   (command_name_t){ .end = length }, color, frame);
+	if (rv != 0) {
+		return rv;
+	}
+
+	return buff_append(frame, "]\n", 2);
+}
+
+/* Render the tree under each root, from the child lists linked in PID order. */
+static int print_forest(const view_t *view, snapshot_t *current,
+			const snapshot_t *previous, const size_t *roots,
+			size_t nroots, buff_t *frame)
+{
+	const proc_t *procs = current->procs;
+	int color = view->color;
+
+	double interval = 0;
+	if (previous && previous->procs) {
+		interval = (double)(current->sampled_at.tv_sec -
+				    previous->sampled_at.tv_sec) +
+			   (current->sampled_at.tv_nsec -
+			    previous->sampled_at.tv_nsec) /
+				   1e9;
+	}
+
+	int rv = buff_reserve(&current->stack, current->n * sizeof(size_t));
+	if (rv != 0) {
+		return rv;
+	}
+
+	size_t *ancestors = (size_t *)current->stack.data;
+
+	rv = buff_printf(frame, "%s%*s %*s %*s %s%s\n", color ? "\033[1m" : "",
+			 view->pid_width, "PID", view->cpu_width, "%CPU",
+			 view->mem_width, "RSS", "COMMAND",
+			 color ? "\033[0m" : "");
+	if (rv != 0) {
+		return rv;
+	}
+
+	size_t depth = 0, root = 0;
+	for (size_t cur = nroots ? roots[0] : SIZE_MAX; cur != SIZE_MAX;) {
+		const proc_t *proc = &procs[cur];
+		rv = print_usage(view, proc, previous, current->uptime,
+				 interval, frame);
+		if (rv != 0) {
+			return rv;
+		}
+
+		rv = print_branches(procs, ancestors, depth, color, frame);
+		if (rv != 0) {
+			return rv;
+		}
+
+		rv = print_command_line(current, proc, color, frame);
+		if (rv != 0) {
+			return rv;
+		}
+
+		if (proc->child != SIZE_MAX) {
+			ancestors[depth++] = cur;
+			cur = proc->child;
+			continue;
+		}
+
+		while (depth > 0 && procs[cur].sibling == SIZE_MAX) {
+			cur = ancestors[--depth];
+		}
+
+		if (depth > 0) {
+			cur = procs[cur].sibling;
+		} else {
+			/* A root's sibling link belongs to its unselected parent. */
+			cur = ++root < nroots ? roots[root] : SIZE_MAX;
+		}
+	}
+
+	return 0;
+}
+
+int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
+	   buff_t *frame)
+{
+	proc_t *procs = current->procs;
+
+	if (view->format == FORMAT_TREE) {
+		size_t *roots = (size_t *)current->queue.data;
+		size_t nroots = 0;
+		for (size_t i = 0; i < current->n; i++) {
+			size_t parent = procs[i].parent;
+			if (procs[i].matched &&
+			    (parent == SIZE_MAX || !procs[parent].selected)) {
+				roots[nroots++] = i;
+			}
+		}
+
+		current->queue.len = nroots * sizeof(*roots);
+
+		return print_forest(view, current, previous, roots, nroots,
+				    frame);
+	}
+
+	int rv = link_children(current, 1);
+	if (rv != 0) {
+		return rv;
+	}
+
+	select_procs(current);
+
+	const size_t *queue = (const size_t *)current->queue.data;
+	size_t n = current->queue.len / sizeof(*queue);
+	char separator = view->format == FORMAT_COMMA ? ',' : '\n';
+	for (size_t i = 0; i < n; i++) {
+		rv = buff_printf(frame, "%d%c", (int)procs[queue[i]].pid,
+				 i + 1 < n ? separator : '\n');
+		if (rv != 0) {
+			return rv;
+		}
+	}
+
+	return 0;
+}
+
+void redraw(const char *frame, int rows, int cols, int color,
+	    locale_t display_locale, FILE *out)
+{
+	int row = 0, col = 0;
+	mbstate_t state = { 0 };
+	/* Apply the user's character encoding to display without changing regexes. */
+	locale_t previous_locale = uselocale(display_locale);
+
+	fputs("\033[H\033[J", out);
+	while (*frame && row < rows) {
+		/* Renderer-generated SGR sequences take no display columns. */
+		if (frame[0] == '\033' && frame[1] == '[') {
+			size_t length = 2 + strspn(frame + 2, "0123456789;");
+			if (frame[length] == 'm') {
+				fwrite(frame, 1, length + 1, out);
+				frame += length + 1;
+				continue;
+			}
+		}
+
+		if (*frame == '\n') {
+			row++;
+			if (row < rows) {
+				fputc('\n', out);
+			}
+
+			col = 0;
+			frame++;
+		} else {
+			wchar_t wc;
+			/* macOS's MB_CUR_MAX ignores uselocale. */
+			size_t length = mbrtowc(&wc, frame, MB_LEN_MAX, &state);
+			size_t count = length;
+			const char *text = frame;
+			int width;
+			if (length == (size_t)-1 || length == (size_t)-2) {
+				state = (mbstate_t){ 0 };
+				length = count = 1;
+				text = "?";
+				width = 1;
+			} else {
+				width = wcwidth(wc);
+				if (width < 0 || width > cols) {
+					count = 1;
+					text = "?";
+					width = 1;
+				}
+			}
+
+			if (col + width > cols) {
+				row++;
+				if (row == rows) {
+					break;
+				}
+
+				fputc('\n', out);
+				col = 0;
+			}
+
+			fwrite(text, 1, count, out);
+			col += width;
+			frame += length;
+		}
+	}
+
+	if (color && *frame) {
+		/* Clipping may discard the reset at the end of a styled field. */
+		fputs("\033[0m", out);
+	}
+
+	if (display_locale) {
+		uselocale(previous_locale);
+	}
 }

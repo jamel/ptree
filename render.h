@@ -1,12 +1,16 @@
 /*
- * Turning snapshots into text.
+ * Turning snapshots into text, and drawing that text on a terminal. Nothing
+ * here reads the system.
  */
 
 #pragma once
 
+#include <locale.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
+#include "mem.h"
 #include "proc.h"
 #include "snapshot.h"
 
@@ -15,6 +19,35 @@ typedef enum {
 	FORMAT_LINES,
 	FORMAT_COMMA,
 } format_t;
+
+/* How to show the snapshots, fixed for the whole run. */
+typedef struct {
+	format_t format;
+	int color;
+	int pid_width;
+	int cpu_width;
+	int mem_width;
+} view_t;
+
+/* Fix the output style and the column widths for the whole run. */
+void view_init(format_t format, int color, const proc_system_t *sys,
+	       view_t *view);
+
+/*
+ * Append the selected processes to frame: a tree of the matched processes
+ * whose parent isn't selected, or a PID list in scan order. Uses current's
+ * queue and stack, and relinks current in scan order for a list: 0 or ENOMEM.
+ */
+int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
+	   buff_t *frame);
+
+/*
+ * Draw frame from the top-left, clipped to rows x cols, into out. Characters
+ * are measured in display_locale when it is set, and the caller's locale is
+ * restored afterwards.
+ */
+void redraw(const char *frame, int rows, int cols, int color,
+	    locale_t display_locale, FILE *out);
 
 /*
  * Format a byte count in 1024-based units as ls -h does: no suffix below 1K,

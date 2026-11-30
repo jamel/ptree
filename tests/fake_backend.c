@@ -17,19 +17,6 @@ static int fail(const proc_backend_t *backend, fake_call_t call)
 	return backend->fail_code;
 }
 
-int proc_backend_open(proc_backend_t **out, proc_system_t *sys)
-{
-	*sys = fake_backend->sys;
-	*out = fake_backend;
-
-	return 0;
-}
-
-void proc_backend_close(proc_backend_t *backend)
-{
-	(void)backend;
-}
-
 int proc_scan_start(proc_backend_t *backend)
 {
 	int rv = fail(backend, FAKE_SCAN_START);
