@@ -52,8 +52,7 @@ double cpu_usage(const proc_t *proc, const snapshot_t *previous, double uptime,
 {
 	/* Watch frames use the CPU time consumed since the last scan. */
 	if (interval > 0) {
-		size_t index =
-			find_proc(previous->procs, previous->n, proc->pid);
+		size_t index = find_proc(previous, proc->pid);
 		if (index != UINT32_MAX) {
 			const proc_t *old = &previous->procs[index];
 			/* A reused PID belongs to a different process, and a
@@ -333,9 +332,11 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 	proc_t *procs = current->procs;
 
 	if (view->format == FORMAT_TREE) {
+		const pid_key_t *keys = (const pid_key_t *)current->keys.data;
 		size_t *roots = (size_t *)current->queue.data;
 		size_t nroots = 0;
-		for (size_t i = 0; i < current->n; i++) {
+		for (size_t k = 0; k < current->n; k++) {
+			size_t i = keys[k].index;
 			size_t parent = procs[i].parent;
 			if (procs[i].matched &&
 			    (parent == UINT32_MAX || !procs[parent].selected)) {

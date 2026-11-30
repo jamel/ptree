@@ -229,7 +229,7 @@ static void serve_commands(fake_proc_t procs[6])
 
 static const proc_t *entry(const snapshot_t *snap, pid_t pid)
 {
-	uint32_t index = find_proc(snap->procs, snap->n, pid);
+	uint32_t index = find_proc(snap, pid);
 	T_NE(index, UINT32_MAX);
 
 	return &snap->procs[index];
@@ -462,7 +462,7 @@ static void test_collect_reuse_drops_stale_processes(void)
 	procs[1].cmdline_error = EACCES;
 	frame(20, &snap);
 	T_EQ(snap.n, 3);
-	T_EQ(find_proc(snap.procs, snap.n, 10), UINT32_MAX);
+	T_EQ(find_proc(&snap, 10), UINT32_MAX);
 	T_EQ(entry(&snap, 20)->selected, 1);
 	T_COMMAND(&snap, 20, "", 0);
 	T_COMMAND(&snap, 60, "before", 6);

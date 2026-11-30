@@ -22,7 +22,7 @@ command_name_t find_command_name(const buff_t *cmdline, const char *comm,
 				 size_t name_max);
 
 /*
- * Scan every process into snap, reusing its buffers: sort by PID, mark the
+ * Scan every process into snap, reusing its buffers: index by PID, mark the
  * root or the filter's matches (never ptree itself), link children in PID
  * order, select descendants, and record the uptime and the CLOCK_MONOTONIC
  * sampling time.

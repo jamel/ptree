@@ -14,12 +14,18 @@
 #include "proc.h"
 
 typedef struct {
-	proc_t *procs; /* sorted by PID */
+	pid_t pid;
+	uint32_t index; /* position in the table */
+} pid_key_t;
+
+typedef struct {
+	proc_t *procs; /* in scan order */
 	size_t n;
 	size_t matched; /* processes with matched set */
 	double uptime; /* seconds since boot at the scan */
 	struct timespec sampled_at;
 	buff_t table; /* storage behind procs, when collected */
+	buff_t keys; /* a pid_key_t per process, sorted by PID */
 	buff_t queue; /* indexes for output order and roots */
 	buff_t stack; /* indexes for the depth-first tree walk */
 	buff_t commands; /* command lines, each NUL-terminated */
@@ -28,10 +34,10 @@ typedef struct {
 /* Free every buffer and zero the snapshot. */
 void snapshot_free(snapshot_t *snap);
 
-/* Sort a scanned table by PID for lookups, remembering each scan position. */
-void sort_procs(proc_t *procs, size_t n);
-/* The index of pid in a table sorted by sort_procs, or UINT32_MAX. */
-uint32_t find_proc(const proc_t *procs, size_t n, pid_t pid);
+/* Fill keys from the table and sort them by PID: 0 or ENOMEM. */
+int index_procs(snapshot_t *snap);
+/* The table index of pid, from the keys index_procs sorted, or UINT32_MAX. */
+uint32_t find_proc(const snapshot_t *snap, pid_t pid);
 /* Look up each process's parent once: UINT32_MAX for a missing or own PID. */
 void find_parents(snapshot_t *snap);
 /*

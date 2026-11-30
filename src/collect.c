@@ -168,7 +168,11 @@ int collect(proc_backend_t *backend, pid_t root, const regex_t *filter,
 		return errno;
 	}
 
-	sort_procs(snap->procs, snap->n);
+	rv = index_procs(snap);
+	if (rv != 0) {
+		return rv;
+	}
+
 	find_parents(snap);
 
 	rv = link_children(snap, 0);

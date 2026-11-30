@@ -1,48 +1,89 @@
 #include <stdint.h>
-#include <stdlib.h>
 
 #include "snapshot.h"
 
 void snapshot_free(snapshot_t *snap)
 {
 	buff_free(&snap->table);
+	buff_free(&snap->keys);
 	buff_free(&snap->queue);
 	buff_free(&snap->stack);
 	buff_free(&snap->commands);
 	*snap = (snapshot_t){ 0 };
 }
 
-static int compare_pid(const void *a, const void *b)
+/* Move keys[root] down the max-heap keys[0..n) to where it belongs. */
+static void sift_down(pid_key_t *keys, size_t root, size_t n)
 {
-	pid_t left = ((const proc_t *)a)->pid;
-	pid_t right = ((const proc_t *)b)->pid;
+	pid_key_t key = keys[root];
 
-	return (left > right) - (left < right);
-}
+	for (;;) {
+		size_t child = 2 * root + 1;
+		if (child >= n) {
+			break;
+		}
 
-void sort_procs(proc_t *procs, size_t n)
-{
-	for (size_t i = 0; i < n; i++) {
-		procs[i].order = i;
+		if (child + 1 < n && keys[child + 1].pid > keys[child].pid) {
+			child++;
+		}
+
+		if (keys[child].pid <= key.pid) {
+			break;
+		}
+
+		keys[root] = keys[child];
+		root = child;
 	}
 
-	if (n > 1) {
-		qsort(procs, n, sizeof(*procs), compare_pid);
+	keys[root] = key;
+}
+
+/* Heapsort, so sorting needs no memory and no input order is slow. */
+static void sort_keys(pid_key_t *keys, size_t n)
+{
+	for (size_t i = n / 2; i-- > 0;) {
+		sift_down(keys, i, n);
+	}
+
+	for (size_t end = n; end-- > 1;) {
+		pid_key_t top = keys[0];
+		keys[0] = keys[end];
+		keys[end] = top;
+		sift_down(keys, 0, end);
 	}
 }
 
-uint32_t find_proc(const proc_t *procs, size_t n, pid_t pid)
+int index_procs(snapshot_t *snap)
 {
-	size_t low = 0, high = n;
+	int rv = buff_reserve(&snap->keys, snap->n * sizeof(pid_key_t));
+	if (rv != 0) {
+		return rv;
+	}
+
+	pid_key_t *keys = (pid_key_t *)snap->keys.data;
+	for (size_t i = 0; i < snap->n; i++) {
+		keys[i] = (pid_key_t){ .pid = snap->procs[i].pid, .index = i };
+	}
+
+	snap->keys.len = snap->n * sizeof(*keys);
+	sort_keys(keys, snap->n);
+
+	return 0;
+}
+
+uint32_t find_proc(const snapshot_t *snap, pid_t pid)
+{
+	const pid_key_t *keys = (const pid_key_t *)snap->keys.data;
+	size_t low = 0, high = snap->n;
 
 	while (low < high) {
 		size_t mid = low + (high - low) / 2;
-		if (procs[mid].pid < pid) {
+		if (keys[mid].pid < pid) {
 			low = mid + 1;
-		} else if (procs[mid].pid > pid) {
+		} else if (keys[mid].pid > pid) {
 			high = mid;
 		} else {
-			return mid;
+			return keys[mid].index;
 		}
 	}
 
@@ -54,7 +95,7 @@ void find_parents(snapshot_t *snap)
 	proc_t *procs = snap->procs;
 
 	for (size_t i = 0; i < snap->n; i++) {
-		size_t parent = find_proc(procs, snap->n, procs[i].ppid);
+		size_t parent = find_proc(snap, procs[i].ppid);
 		procs[i].parent = parent == i ? UINT32_MAX : parent;
 	}
 }
@@ -69,10 +110,11 @@ int link_children(snapshot_t *snap, int scan_order)
 		return rv;
 	}
 
+	const pid_key_t *keys = (const pid_key_t *)snap->keys.data;
 	size_t *queue = (size_t *)snap->queue.data;
 	snap->queue.len = n * sizeof(*queue);
 	for (size_t i = 0; i < n; i++) {
-		queue[scan_order ? procs[i].order : i] = i;
+		queue[i] = scan_order ? i : keys[i].index;
 		procs[i].child = UINT32_MAX;
 	}
 

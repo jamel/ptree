@@ -96,8 +96,9 @@ static void test_render_cpu_usage(void)
 		.utime_ns = 9500000000ULL,
 		.stime_ns = 1000000000ULL,
 	};
-	const snapshot_t previous = { .procs = &old, .n = 1 };
+	snapshot_t previous = { .procs = &old, .n = 1 };
 
+	T_OK(index_procs(&previous));
 	T_NEAR(cpu_usage(&proc, &previous, 1000, 1), 50.0, 1e-9);
 
 	old.start_ns = 899000000000ULL;
@@ -115,9 +116,11 @@ static void test_render_cpu_usage(void)
 	T_NEAR(cpu_usage(&proc, &previous, 1000, 0), 11.0, 1e-9);
 
 	old.pid = 20;
+	T_OK(index_procs(&previous));
 	T_NEAR(cpu_usage(&proc, &previous, 1000, 1), 11.0, 1e-9);
 
 	T_NEAR(cpu_usage(&proc, &previous, 900, 0), 0.0, 1e-9);
+	snapshot_free(&previous);
 }
 
 /* Each process started at 900 s and used 10 s, with 400K RSS. */
@@ -142,7 +145,7 @@ static void scan(proc_t *procs, size_t n, snapshot_t *snap)
 		.sampled_at = { .tv_sec = 10 },
 	};
 
-	sort_procs(procs, n);
+	T_OK(index_procs(snap));
 	find_parents(snap);
 	T_OK(link_children(snap, 0));
 	select_procs(snap);
@@ -387,6 +390,7 @@ static void test_render_cpu_history(void)
 	snapshot_t snap;
 	buff_t frame = { 0 };
 
+	T_OK(index_procs(&previous));
 	flat(procs, &snap);
 	check_cpu(print(FORMAT_TREE, 0, &snap, &previous, &frame), interval, 6);
 	check_cpu(print(FORMAT_TREE, 0, &snap, NULL, &frame), lifetime, 6);
@@ -397,6 +401,7 @@ static void test_render_cpu_history(void)
 	previous.n = 6;
 	previous.sampled_at = snap.sampled_at;
 	check_cpu(print(FORMAT_TREE, 0, &snap, &previous, &frame), lifetime, 6);
+	snapshot_free(&previous);
 	snapshot_free(&snap);
 	buff_free(&frame);
 }
@@ -442,7 +447,7 @@ static void test_render_cpu_after_empty_frame(void)
 static void set_command(snapshot_t *snap, pid_t pid, const char *text,
 			command_name_t name)
 {
-	proc_t *proc = &snap->procs[find_proc(snap->procs, snap->n, pid)];
+	proc_t *proc = &snap->procs[find_proc(snap, pid)];
 	size_t len = strlen(text);
 
 	proc->cmdline = snap->commands.len;
@@ -563,11 +568,12 @@ static void test_render_usage_color_thresholds(void)
 		proc.utime_ns = 1000000000ULL * cases[i].cpu;
 		proc.rss_bytes = (uint64_t)cases[i].mib << 20;
 		strcpy(proc.comm, "process");
-		const snapshot_t previous = {
+		snapshot_t previous = {
 			.procs = &old,
 			.n = 1,
 			.sampled_at = { .tv_sec = 1 },
 		};
+		T_OK(index_procs(&previous));
 		snapshot_t snap;
 		scan(&proc, 1, &snap);
 		snap.sampled_at.tv_sec = 101;
@@ -586,6 +592,7 @@ static void test_render_usage_color_thresholds(void)
 			print(FORMAT_TREE, 1, &snap, &previous, &frame);
 		T_CONTAINS(text, colored);
 		T_STREQ(strip_sgr(text, &stripped), plain);
+		snapshot_free(&previous);
 		snapshot_free(&snap);
 	}
 

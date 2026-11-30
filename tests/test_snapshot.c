@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "snapshot.h"
 #include "suites.h"
@@ -18,17 +19,17 @@ static const proc_t roots_table[] = {
 
 #define ROOTS_N (sizeof(roots_table) / sizeof(*roots_table))
 
-/* Make snap a sorted table over procs with each parent found, as a scan. */
+/* Make snap an indexed table over procs with each parent found, as a scan. */
 static void scanned(proc_t *procs, size_t n, snapshot_t *snap)
 {
-	sort_procs(procs, n);
 	*snap = (snapshot_t){ .procs = procs, .n = n };
+	T_OK(index_procs(snap));
 	find_parents(snap);
 }
 
 static const proc_t *entry(const snapshot_t *snap, pid_t pid)
 {
-	uint32_t index = find_proc(snap->procs, snap->n, pid);
+	uint32_t index = find_proc(snap, pid);
 	T_NE(index, UINT32_MAX);
 
 	return &snap->procs[index];
@@ -67,38 +68,135 @@ static size_t queued(const snapshot_t *snap, pid_t *out)
 		T_MEMEQ(got, t_want_, sizeof(t_want_));      \
 	} while (0)
 
-static void test_snapshot_sort_keeps_scan_order(void)
+static void test_snapshot_index_keeps_scan_order(void)
 {
 	proc_t procs[] = {
 		{ .pid = 30 },
 		{ .pid = 10 },
 		{ .pid = 20 },
 	};
+	snapshot_t snap = { .procs = procs, .n = 3 };
 
-	sort_procs(procs, 3);
-	T_EQ(procs[0].pid, 10);
-	T_EQ(procs[1].pid, 20);
-	T_EQ(procs[2].pid, 30);
-	T_EQ(procs[0].order, 1);
-	T_EQ(procs[1].order, 2);
-	T_EQ(procs[2].order, 0);
+	T_OK(index_procs(&snap));
+	T_EQ(procs[0].pid, 30);
+	T_EQ(procs[1].pid, 10);
+	T_EQ(procs[2].pid, 20);
+
+	const pid_key_t *keys = (const pid_key_t *)snap.keys.data;
+	T_EQ(keys[0].pid, 10);
+	T_EQ(keys[0].index, 1);
+	T_EQ(keys[1].pid, 20);
+	T_EQ(keys[1].index, 2);
+	T_EQ(keys[2].pid, 30);
+	T_EQ(keys[2].index, 0);
+	snapshot_free(&snap);
 }
 
 static void test_snapshot_find(void)
 {
 	proc_t procs[] = {
+		{ .pid = 30 },
 		{ .pid = 10 },
 		{ .pid = 20 },
-		{ .pid = 30 },
 	};
+	snapshot_t snap = { .procs = procs, .n = 3 };
 
-	T_EQ(find_proc(procs, 3, 10), 0);
-	T_EQ(find_proc(procs, 3, 20), 1);
-	T_EQ(find_proc(procs, 3, 30), 2);
-	T_EQ(find_proc(procs, 3, 15), UINT32_MAX);
-	T_EQ(find_proc(procs, 3, 5), UINT32_MAX);
-	T_EQ(find_proc(procs, 3, 40), UINT32_MAX);
-	T_EQ(find_proc(procs, 0, 10), UINT32_MAX);
+	T_OK(index_procs(&snap));
+	T_EQ(find_proc(&snap, 10), 1);
+	T_EQ(find_proc(&snap, 20), 2);
+	T_EQ(find_proc(&snap, 30), 0);
+	T_EQ(find_proc(&snap, 15), UINT32_MAX);
+	T_EQ(find_proc(&snap, 5), UINT32_MAX);
+	T_EQ(find_proc(&snap, 40), UINT32_MAX);
+
+	snap.n = 0;
+	T_EQ(find_proc(&snap, 10), UINT32_MAX);
+	snapshot_free(&snap);
+}
+
+/* Check that the keys are sorted and name each table entry once. */
+static void check_keys(const snapshot_t *snap)
+{
+	const pid_key_t *keys = (const pid_key_t *)snap->keys.data;
+	char *seen = calloc(snap->n + 1, 1);
+
+	T_CHECK(seen != NULL);
+	T_EQ(snap->keys.len, snap->n * sizeof(*keys));
+	for (size_t k = 0; k < snap->n; k++) {
+		T_CHECK(keys[k].index < snap->n);
+		T_EQ(snap->procs[keys[k].index].pid, keys[k].pid);
+		T_EQ(seen[keys[k].index], 0);
+		seen[keys[k].index] = 1;
+		if (k > 0) {
+			T_CHECK(keys[k - 1].pid <= keys[k].pid);
+		}
+	}
+
+	free(seen);
+}
+
+/* The PID at scan position i of n in each of the input orders. */
+static pid_t pattern_pid(int pattern, size_t i, size_t n)
+{
+	switch (pattern) {
+	case 0: /* ascending, like Linux */
+		return (pid_t)(i + 1);
+	case 1: /* descending */
+		return (pid_t)(n - i);
+	case 2: /* descending runs of ascending PIDs, like macOS */
+		return (pid_t)(n - i / 4 * 4 + i % 4);
+	case 3: /* shuffled */
+		return (pid_t)(i * 7919 % 1009 + 1);
+	default: /* duplicates, including 0 */
+		return (pid_t)(i % 3);
+	}
+}
+
+static void test_snapshot_index_sorts_any_order(void)
+{
+	static const size_t sizes[] = { 0, 1, 2, 3, 7, 1000 };
+	proc_t *procs = calloc(1000, sizeof(*procs));
+
+	T_CHECK(procs != NULL);
+	for (size_t s = 0; s < sizeof(sizes) / sizeof(*sizes); s++) {
+		for (int pattern = 0; pattern < 5; pattern++) {
+			size_t n = sizes[s];
+			for (size_t i = 0; i < n; i++) {
+				procs[i] = (proc_t){
+					.pid = pattern_pid(pattern, i, n),
+				};
+			}
+
+			snapshot_t snap = { .procs = procs, .n = n };
+			T_OK(index_procs(&snap));
+			check_keys(&snap);
+			snapshot_free(&snap);
+		}
+	}
+
+	free(procs);
+}
+
+/* A smaller frame reuses the key buffer and never finds a dropped PID. */
+static void test_snapshot_index_reuses_keys(void)
+{
+	proc_t procs[] = {
+		{ .pid = 30 },
+		{ .pid = 10 },
+		{ .pid = 20 },
+	};
+	snapshot_t snap = { .procs = procs, .n = 3 };
+
+	T_OK(index_procs(&snap));
+	const char *keys = snap.keys.data;
+	procs[0].pid = 5;
+	snap.n = 2;
+	T_OK(index_procs(&snap));
+	T_CHECK(snap.keys.data == keys);
+	T_EQ(find_proc(&snap, 5), 0);
+	T_EQ(find_proc(&snap, 10), 1);
+	T_EQ(find_proc(&snap, 20), UINT32_MAX);
+	snapshot_free(&snap);
 }
 
 static void test_snapshot_find_parents(void)
@@ -111,8 +209,8 @@ static void test_snapshot_find_parents(void)
 	T_EQ(entry(&snap, 70)->parent, UINT32_MAX);
 	T_EQ(entry(&snap, 90)->parent, UINT32_MAX);
 	T_EQ(entry(&snap, 10)->parent, UINT32_MAX);
-	T_EQ(entry(&snap, 50)->parent, find_proc(procs, ROOTS_N, 40));
-	T_EQ(entry(&snap, 40)->parent, find_proc(procs, ROOTS_N, 20));
+	T_EQ(entry(&snap, 50)->parent, find_proc(&snap, 40));
+	T_EQ(entry(&snap, 40)->parent, find_proc(&snap, 20));
 	snapshot_free(&snap);
 }
 
@@ -230,8 +328,10 @@ static void test_snapshot_select_none(void)
 
 void snapshot_suite(void)
 {
-	T_RUN(test_snapshot_sort_keeps_scan_order);
+	T_RUN(test_snapshot_index_keeps_scan_order);
 	T_RUN(test_snapshot_find);
+	T_RUN(test_snapshot_index_sorts_any_order);
+	T_RUN(test_snapshot_index_reuses_keys);
 	T_RUN(test_snapshot_find_parents);
 	T_RUN(test_snapshot_link_orders);
 	T_RUN(test_snapshot_select);

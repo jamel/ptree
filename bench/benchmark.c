@@ -84,6 +84,11 @@ int main(int argc, char **argv)
 		return 1;
 	}
 
+	rv = index_procs(&previous);
+	if (rv != 0) {
+		return 1;
+	}
+
 	int commands = strcmp(mode, "commands") == 0 ||
 		       strcmp(mode, "commands-color") == 0;
 	int display = strcmp(mode, "redraw") == 0;
@@ -118,9 +123,12 @@ int main(int argc, char **argv)
 		}
 	} else if (strcmp(mode, "list") == 0 || strcmp(mode, "tree") == 0 ||
 		   strcmp(mode, "watch") == 0) {
-		sort_procs(procs, n);
-		find_parents(&current);
-		result = link_children(&current, 0);
+		result = index_procs(&current);
+		if (result == 0) {
+			find_parents(&current);
+			result = link_children(&current, 0);
+		}
+
 		if (result == 0) {
 			select_procs(&current);
 			result = render(&view, &current,
@@ -150,6 +158,7 @@ int main(int argc, char **argv)
 	buff_free(&buff);
 	buff_free(&frame);
 	snapshot_free(&current);
+	snapshot_free(&previous);
 	proc_backend_close(backend);
 	free(procs);
 	free(old);
