@@ -130,7 +130,7 @@ static int print_text(const char *text, size_t n, buff_t **frame)
 }
 
 span_t find_command_name(const char *cmdline, size_t len, const char *comm,
-			 size_t name_max)
+			 uint8_t name_max)
 {
 	const size_t comm_len = strlen(comm);
 

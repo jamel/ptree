@@ -25,7 +25,7 @@ static const proc_system_t sys = {
 #define MACOS_NAME_MAX 16
 
 /* Pick the name in a joined command line and show it in brackets in text. */
-static const char *pick(size_t name_max, const char *comm, const char *line,
+static const char *pick(uint8_t name_max, const char *comm, const char *line,
 			buff_t **text)
 {
 	size_t len = strlen(line);
