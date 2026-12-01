@@ -396,19 +396,12 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 				    frame);
 	}
 
-	int rv = link_children(current, 1);
-	if (rv != 0) {
-		return rv;
-	}
-
-	select_procs(current);
-
 	const size_t *queue = (const size_t *)current->queue->data;
 	size_t n = current->queue->len / sizeof(*queue);
 	char separator = view->format == FORMAT_COMMA ? ',' : '\n';
 	for (size_t i = 0; i < n; i++) {
-		rv = buff_printf(frame, "%d%c", (int)procs[queue[i]].pid,
-				 i + 1 < n ? separator : '\n');
+		int rv = buff_printf(frame, "%d%c", (int)procs[queue[i]].pid,
+				     i + 1 < n ? separator : '\n');
 		if (rv != 0) {
 			return rv;
 		}

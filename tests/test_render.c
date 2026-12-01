@@ -288,7 +288,7 @@ static void scan(proc_t *procs, size_t n, snapshot_t *snap)
 }
 
 /* Render snap into a fresh, empty frame in place of *frame and return the
- * text. */
+ * text, relinking for a list in scan order as collect does for one. */
 static const char *print(format_t format, int color, snapshot_t *snap,
 			 const snapshot_t *previous, buff_t **frame)
 {
@@ -297,6 +297,11 @@ static const char *print(format_t format, int color, snapshot_t *snap,
 	buff_free(*frame);
 	*frame = t_buff_new(MEM_FRAME, 0);
 	view_init(format, color, &sys, &view);
+	if (format != FORMAT_TREE) {
+		T_OK(link_children(snap, 1));
+		select_procs(snap);
+	}
+
 	T_OK(render(&view, snap, previous, frame));
 	T_CHECK((*frame)->len < (*frame)->cap);
 	T_EQ(strlen((*frame)->data), (*frame)->len);

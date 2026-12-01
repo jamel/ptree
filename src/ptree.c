@@ -122,6 +122,7 @@ static int print_snapshot(proc_backend_t *backend, const cli_opts_t *opts,
 		.filter = opts->use_filter ? &opts->filter : NULL,
 		.self = getpid(),
 		.commands = view->format == FORMAT_TREE,
+		.scan_order = view->format != FORMAT_TREE,
 	};
 	int rv = collect(backend, &query, current);
 	if (rv != 0) {

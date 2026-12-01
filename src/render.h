@@ -45,9 +45,9 @@ span_t find_command_name(const char *cmdline, size_t len, const char *comm,
 
 /*
  * Append the selected processes to *frame, which may move as it grows: a tree
- * of the matched processes whose parent isn't selected, or a PID list in scan
- * order. Uses current's queue and stack, and relinks current in scan order for
- * a list: 0 or ENOMEM.
+ * of the matched processes whose parent isn't selected, or the PIDs in
+ * current's queue, which collect leaves in scan order for a list. Uses
+ * current's queue and stack: 0 or ENOMEM.
  */
 int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 	   buff_t **frame);

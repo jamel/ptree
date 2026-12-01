@@ -138,7 +138,8 @@ int main(int argc, char **argv)
 		result = index_procs(&current);
 		if (result == 0) {
 			find_parents(&current);
-			result = link_children(&current, 0);
+			result = link_children(&current,
+					       strcmp(mode, "list") == 0);
 		}
 
 		if (result == 0) {

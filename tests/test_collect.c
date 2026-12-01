@@ -7,6 +7,7 @@
 
 #include "collect.h"
 #include "fake_backend.h"
+#include "render.h"
 #include "snapshot.h"
 #include "suites.h"
 #include "test.h"
@@ -519,6 +520,34 @@ static void test_collect_keeps_other_snapshot_intact(void)
 	free(many);
 }
 
+/* A list is the matches in scan order, then their descendants breadth first,
+ * with each process's children in scan order too. */
+static void test_collect_lists_in_scan_order(void)
+{
+	fake_proc_t procs[6];
+	snapshot_t snap = fresh_snapshot();
+	buff_t *text = t_buff_new(MEM_FRAME, 0);
+	const view_t view = { .format = FORMAT_LINES };
+	regex_t filter;
+
+	serve_commands(procs);
+	T_OK(collect(fake_backend,
+		     &(collect_query_t){ .root = 10, .scan_order = 1 }, &snap));
+	T_OK(render(&view, &snap, NULL, &text));
+	T_STREQ(text->data, "10\n20\n50\n30\n60\n40\n");
+
+	compile("^short$|^before$", &filter);
+	T_OK(collect(fake_backend,
+		     &(collect_query_t){ .filter = &filter, .scan_order = 1 },
+		     &snap));
+	text->len = 0;
+	T_OK(render(&view, &snap, NULL, &text));
+	T_STREQ(text->data, "60\n20\n40\n");
+	regfree(&filter);
+	buff_free(text);
+	snapshot_free(&snap);
+}
+
 void collect_suite(void)
 {
 	T_RUN(test_collect_root_and_descendants);
@@ -538,4 +567,5 @@ void collect_suite(void)
 	T_RUN(test_collect_commands_errors);
 	T_RUN(test_collect_reuse_drops_stale_processes);
 	T_RUN(test_collect_keeps_other_snapshot_intact);
+	T_RUN(test_collect_lists_in_scan_order);
 }

@@ -222,7 +222,7 @@ int collect(proc_backend_t *backend, const collect_query_t *query,
 
 	find_parents(snap);
 
-	rv = link_children(snap, 0);
+	rv = link_children(snap, query->scan_order);
 	if (rv != 0) {
 		return rv;
 	}
