@@ -106,27 +106,19 @@ static int print_string(const char *text, buff_t **frame)
  * characters become '?'. */
 static int print_text(const char *text, size_t n, buff_t **frame)
 {
-	size_t start = 0;
-
-	for (size_t i = 0; i < n; i++) {
-		if (!iscntrl((unsigned char)text[i])) {
-			continue;
-		}
-
-		int rv = buff_append(frame, text + start, i - start);
-		if (rv != 0) {
-			return rv;
-		}
-
-		rv = buff_append(frame, "?", 1);
-		if (rv != 0) {
-			return rv;
-		}
-
-		start = i + 1;
+	int rv = buff_append(frame, text, n);
+	if (rv != 0) {
+		return rv;
 	}
 
-	return buff_append(frame, text + start, n - start);
+	char *copy = (*frame)->data + (*frame)->len - n;
+	for (size_t i = 0; i < n; i++) {
+		if (iscntrl((unsigned char)copy[i])) {
+			copy[i] = '?';
+		}
+	}
+
+	return 0;
 }
 
 span_t find_command_name(const char *cmdline, size_t len, const char *comm,
