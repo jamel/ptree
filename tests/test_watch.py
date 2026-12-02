@@ -15,7 +15,9 @@ import uuid
 from pathlib import Path
 
 
-CLEAR = b"\x1b[H\x1b[J"
+HOME = b"\x1b[H"
+EL = b"\x1b[K"
+ED = b"\x1b[J"
 BUILD = Path(__file__).resolve().parent.parent / "build"
 PTREE = str(BUILD / "ptree")
 TESTS = BUILD / "tests"
@@ -84,10 +86,15 @@ class Watch:
         return result
 
     def frame(self):
-        self.read_until(CLEAR)
-        result = self.read_until(CLEAR)
-        self.buffer = CLEAR + self.buffer
-        return result[:-len(CLEAR)]
+        self.read_until(HOME)
+        result = self.read_until(HOME)
+        self.buffer = HOME + self.buffer
+        return result[:-len(HOME)]
+
+    def screen(self):
+        """Return the next frame's text, without the sequences that erase what
+        it leaves uncovered of the last frame."""
+        return self.frame().replace(EL, b"").removesuffix(ED)
 
     def expect_frame(self, expected):
         deadline = time.monotonic() + 3
@@ -134,7 +141,7 @@ class WatchTests(unittest.TestCase):
                     self.assertEqual(watch.read_until(b"\n"), f"{root.pid}\n".encode())
 
     def test_terminal_refreshes_children_and_clears_shorter_frames(self):
-        """Update child PIDs and clear stale terminal rows"""
+        """Update child PIDs and erase stale terminal rows"""
         root = self.process([
             PYTHON, "-u", "-c",
             "import subprocess, sys\n"
@@ -147,8 +154,8 @@ class WatchTests(unittest.TestCase):
             "sys.stdin.readline()\n",
         ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
         watch = Watch(self, ["--watch=0.05", "-l", "-p", str(root.pid)], terminal=True)
-        root_frame = f"{root.pid}\r\n".encode()
-        watch.expect_frame(root_frame)
+        root_row = f"{root.pid}".encode() + EL + b"\r\n"
+        watch.expect_frame(root_row + ED)
         root.stdin.write("start\n")
         root.stdin.flush()
         child_pid = int(root.stdout.readline())
@@ -159,15 +166,15 @@ class WatchTests(unittest.TestCase):
                 self.stop_child(child_pid)
 
         self.addCleanup(cleanup_child)
-        watch.expect_frame(root_frame + f"{child_pid}\r\n".encode())
+        watch.expect_frame(root_row + f"{child_pid}".encode() + EL + b"\r\n" + ED)
         root.stdin.write("stop\n")
         root.stdin.flush()
         self.assertEqual(root.stdout.readline(), "stopped\n")
         child_active = False
-        watch.expect_frame(root_frame)
+        watch.expect_frame(root_row + ED)
         root.terminate()
         root.wait(timeout=2)
-        watch.expect_frame(b"")
+        watch.expect_frame(ED)
         self.assertIsNone(watch.proc.poll())
 
     @staticmethod
@@ -181,12 +188,12 @@ class WatchTests(unittest.TestCase):
         """Keep watching as filter matches come and go"""
         token = "ptree-watch-" + uuid.uuid4().hex
         watch = Watch(self, ["--watch=0.05", "--list", "-f", f"^{token} 60$"], terminal=True)
-        watch.expect_frame(b"")
+        watch.expect_frame(ED)
         root = self.process([token, "60"], executable=SLEEP)
-        watch.expect_frame(f"{root.pid}\r\n".encode())
+        watch.expect_frame(f"{root.pid}".encode() + EL + b"\r\n" + ED)
         root.terminate()
         root.wait(timeout=2)
-        watch.expect_frame(b"")
+        watch.expect_frame(ED)
         self.assertIsNone(watch.proc.poll())
 
     def test_terminal_wraps_and_clips_to_screen_size(self):

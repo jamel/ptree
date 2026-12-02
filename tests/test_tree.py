@@ -10,7 +10,7 @@ import time
 import unittest
 import uuid
 
-from test_watch import PTREE, PYTHON, SLEEP, TESTS, Watch
+from test_watch import ED, PTREE, PYTHON, SLEEP, TESTS, Watch
 
 SIZE = r"\d+(?:\.\d)?[KMGT]?"
 
@@ -289,7 +289,7 @@ class TreeTests(unittest.TestCase):
         watch = Watch(self, ["--watch=0.05", "-p", str(pids[0])],
                       terminal=True, rows=20, cols=1000, env=self.env)
         for _ in range(2):
-            frame = watch.frame().decode()
+            frame = watch.screen().decode()
             self.assertRegex(frame, r"\x1b\[[0-9;]*3[0-7]m")
             rows = self.rows(frame)
             self.assertEqual([row[0] for row in rows], pids)
@@ -328,7 +328,7 @@ class TreeTests(unittest.TestCase):
 
                 def cpu():
                     if terminal:
-                        frame = watch.frame()
+                        frame = watch.screen()
                     else:
                         frame = watch.read_until(b"\n") + watch.read_until(b"\n")
                         self.assertNotIn(b"\x1b", frame)
@@ -349,14 +349,14 @@ class TreeTests(unittest.TestCase):
         token = "ptree-tree-" + uuid.uuid4().hex
         watch = Watch(self, ["--watch=0.05", "-f", f"^{token} 60$"],
                       terminal=True, cols=1000)
-        watch.expect_frame(b"")
+        watch.expect_frame(ED)
         for _ in range(2):
             proc = subprocess.Popen([token, "60"], executable=SLEEP)
             self.addCleanup(proc.wait, timeout=2)
             self.addCleanup(proc.terminate)
             frame = b""
             for _ in range(5):
-                frame = watch.frame()
+                frame = watch.screen()
                 if frame:
                     break
             rows = self.rows(frame.decode())
@@ -364,7 +364,7 @@ class TreeTests(unittest.TestCase):
             self.assertEqual(rows[0][3], token + " 60")
             proc.terminate()
             proc.wait(timeout=2)
-            watch.expect_frame(b"")
+            watch.expect_frame(ED)
 
     def test_watch_wraps_complete_unicode_characters_by_display_width(self):
         """Wrap Unicode by display width and keep characters intact"""
@@ -379,7 +379,7 @@ class TreeTests(unittest.TestCase):
                 watch = Watch(self, ["--watch=0.05", "-p", str(proc.pid)],
                               terminal=True, rows=50, cols=cols,
                               env={**self.env, "LC_ALL": "C.UTF-8"})
-                frame = self.plain(watch.frame().decode("utf-8"))
+                frame = self.plain(watch.screen().decode("utf-8"))
                 self.assertTrue(frame.endswith(suffix), frame)
 
     def test_watch_display_locale_does_not_change_filter_matching(self):
@@ -391,8 +391,8 @@ class TreeTests(unittest.TestCase):
         watch = Watch(self, ["--watch=0.05", "-f", f"^[[:alpha:]]{re.escape(token)} 60$"],
                       terminal=True, env={**self.env, "LC_ALL": "C.UTF-8"})
         # C.UTF-8 considers é alphabetic; the CLI's C-locale regex does not.
-        self.assertEqual(watch.frame(), b"")
-        self.assertEqual(watch.frame(), b"")
+        self.assertEqual(watch.frame(), ED)
+        self.assertEqual(watch.frame(), ED)
         self.assertIsNone(proc.poll(), "the unmatched process must still be running")
 
     def test_empty_selection_and_removed_tree_options(self):

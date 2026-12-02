@@ -402,6 +402,15 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 	return 0;
 }
 
+/* Erase the rest of a row that the frame doesn't fill. A full row is left
+ * alone: the cursor stays on its last column, which the erase would clear. */
+static void erase_rest_of_row(int col, int cols, FILE *out)
+{
+	if (col < cols) {
+		fputs("\033[K", out);
+	}
+}
+
 void redraw(const char *frame, int rows, int cols, int color,
 	    locale_t display_locale, FILE *out)
 {
@@ -410,7 +419,10 @@ void redraw(const char *frame, int rows, int cols, int color,
 	/* Apply the user's character encoding to display without changing regexes. */
 	locale_t previous_locale = uselocale(display_locale);
 
-	fputs("\033[H\033[J", out);
+	/* Overwrite the last frame rather than clear the screen first: the
+	 * terminal may paint before it has read the whole frame, and a cleared
+	 * screen would then flash blank rows. */
+	fputs("\033[H", out);
 	while (*frame && row < rows) {
 		/* Renderer-generated SGR sequences take no display columns. */
 		if (frame[0] == '\033' && frame[1] == '[') {
@@ -423,6 +435,7 @@ void redraw(const char *frame, int rows, int cols, int color,
 		}
 
 		if (*frame == '\n') {
+			erase_rest_of_row(col, cols, out);
 			row++;
 			if (row < rows) {
 				fputc('\n', out);
@@ -452,6 +465,7 @@ void redraw(const char *frame, int rows, int cols, int color,
 			}
 
 			if (col + width > cols) {
+				erase_rest_of_row(col, cols, out);
 				row++;
 				if (row == rows) {
 					break;
@@ -464,6 +478,15 @@ void redraw(const char *frame, int rows, int cols, int color,
 			fwrite(text, 1, count, out);
 			col += width;
 			frame += length;
+		}
+	}
+
+	/* A frame shorter than the screen leaves the last one's lower rows. */
+	if (row < rows) {
+		if (col < cols) {
+			fputs("\033[J", out);
+		} else if (row + 1 < rows) {
+			fputs("\n\033[J", out);
 		}
 	}
 

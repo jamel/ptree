@@ -782,13 +782,15 @@ static void test_redraw_restores_caller_locale(void)
 	locale_t after = uselocale(original);
 	T_CHECK(after == caller);
 	T_EQ(fclose(out), 0);
-	T_STREQ(text, "\033[H\033[Jé界é");
+	T_STREQ(text, "\033[Hé界é\033[J");
 	free(text);
 	freelocale(display);
 	freelocale(caller);
 }
 
-#define CLEAR "\033[H\033[J"
+#define HOME "\033[H"
+#define EL "\033[K"
+#define ED "\033[J"
 
 /* Redraw frame clipped to rows x cols, measuring characters in C.UTF-8, and
  * return what reached the terminal: the caller frees it. */
@@ -819,19 +821,19 @@ static char *draw(const char *frame, int rows, int cols, int color)
 static void test_redraw_clips_rows(void)
 {
 	char frame[61];
-	char expected[sizeof(CLEAR) + 23 * 2 + 1];
+	char expected[sizeof(HOME) + 24 * sizeof("a" EL "\n")];
 
 	for (size_t i = 0; i < 30; i++) {
 		memcpy(frame + 2 * i, "a\n", 2);
 	}
 
 	frame[60] = '\0';
-	strcpy(expected, CLEAR);
+	strcpy(expected, HOME);
 	for (size_t i = 0; i < 23; i++) {
-		strcat(expected, "a\n");
+		strcat(expected, "a" EL "\n");
 	}
 
-	strcat(expected, "a");
+	strcat(expected, "a" EL);
 	T_DRAW(frame, 24, 80, 0, expected);
 }
 
@@ -839,27 +841,28 @@ static void test_redraw_clips_rows(void)
  * doesn't add a blank one. */
 static void test_redraw_wraps_columns(void)
 {
-	T_DRAW("abcdef", 24, 4, 0, CLEAR "abcd\nef");
-	T_DRAW("abcdefghi", 2, 4, 0, CLEAR "abcd\nefgh");
-	T_DRAW("abcd\nef", 24, 4, 0, CLEAR "abcd\nef");
+	T_DRAW("abcdef", 24, 4, 0, HOME "abcd\nef" ED);
+	T_DRAW("abcdefghi", 2, 4, 0, HOME "abcd\nefgh");
+	T_DRAW("abcd\nef", 24, 4, 0, HOME "abcd\nef" ED);
 }
 
 static void test_redraw_wide_characters(void)
 {
-	T_DRAW("abc界", 24, 4, 0, CLEAR "abc\n界");
-	T_DRAW("界", 24, 1, 0, CLEAR "?");
+	T_DRAW("abc界", 24, 4, 0, HOME "abc" EL "\n界" ED);
+	T_DRAW("界", 24, 1, 0, HOME "?\n" ED);
 }
 
 /* An invalid byte shows as one column of '?'. */
 static void test_redraw_invalid_bytes(void)
 {
-	T_DRAW("a\377b", 24, 80, 0, CLEAR "a?b");
-	T_DRAW("\377abcd", 24, 4, 0, CLEAR "?abc\nd");
+	T_DRAW("a\377b", 24, 80, 0, HOME "a?b" ED);
+	T_DRAW("\377abcd", 24, 4, 0, HOME "?abc\nd" ED);
 }
 
 static void test_redraw_sgr_takes_no_columns(void)
 {
-	T_DRAW("\033[97mabcd\033[0m", 24, 4, 0, CLEAR "\033[97mabcd\033[0m");
+	T_DRAW("\033[97mabcd\033[0m", 24, 4, 0,
+	       HOME "\033[97mabcd\033[0m\n" ED);
 }
 
 /* Clipping drops the reset at the end of a styled field. */
@@ -867,8 +870,23 @@ static void test_redraw_resets_color_when_clipped(void)
 {
 	const char *frame = "\033[97ma\nb\nc\033[0m\n";
 
-	T_DRAW(frame, 2, 80, 1, CLEAR "\033[97ma\nb\033[0m");
-	T_DRAW(frame, 2, 80, 0, CLEAR "\033[97ma\nb");
+	T_DRAW(frame, 2, 80, 1, HOME "\033[97ma" EL "\nb" EL "\033[0m");
+	T_DRAW(frame, 2, 80, 0, HOME "\033[97ma" EL "\nb" EL);
+}
+
+/* A refresh overwrites the last frame instead of clearing the screen first,
+ * so a terminal that paints mid-refresh never shows blank rows. Only what the
+ * frame leaves uncovered is erased: the rest of each short row and the rows
+ * below. A full row is left alone, because erasing with the cursor parked on
+ * its last column would remove that column's character. */
+static void test_redraw_overwrites_in_place(void)
+{
+	T_DRAW("", 3, 4, 0, HOME ED);
+	T_DRAW("ab\nc\n", 3, 4, 0, HOME "ab" EL "\nc" EL "\n" ED);
+	T_DRAW("ab\nc\nd\n", 3, 4, 0, HOME "ab" EL "\nc" EL "\nd" EL);
+	T_DRAW("abcd\n", 3, 4, 0, HOME "abcd\n" ED);
+	T_DRAW("ab\nabcd", 3, 4, 0, HOME "ab" EL "\nabcd\n" ED);
+	T_DRAW("a\nb\nabcd", 3, 4, 0, HOME "a" EL "\nb" EL "\nabcd");
 }
 
 void render_suite(void)
@@ -903,4 +921,5 @@ void render_suite(void)
 	T_RUN(test_redraw_invalid_bytes);
 	T_RUN(test_redraw_sgr_takes_no_columns);
 	T_RUN(test_redraw_resets_color_when_clipped);
+	T_RUN(test_redraw_overwrites_in_place);
 }

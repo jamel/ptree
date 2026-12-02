@@ -53,7 +53,8 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 	   buff_t **frame);
 
 /*
- * Draw frame from the top-left, clipped to rows x cols, into out. Characters
+ * Draw frame from the top-left, clipped to rows x cols, into out, over what
+ * the screen shows and erasing only the cells it leaves uncovered. Characters
  * are measured in display_locale when it is set, and the caller's locale is
  * restored afterwards.
  */
