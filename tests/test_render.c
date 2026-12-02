@@ -782,7 +782,7 @@ static void test_redraw_restores_caller_locale(void)
 	locale_t after = uselocale(original);
 	T_CHECK(after == caller);
 	T_EQ(fclose(out), 0);
-	T_STREQ(text, "\033[Hé界é\033[J");
+	T_STREQ(text, SYNC_BEGIN "\033[Hé界é\033[J" SYNC_END);
 	free(text);
 	freelocale(display);
 	freelocale(caller);
@@ -792,8 +792,9 @@ static void test_redraw_restores_caller_locale(void)
 #define EL "\033[K"
 #define ED "\033[J"
 
-/* Redraw frame clipped to rows x cols, measuring characters in C.UTF-8, and
- * return what reached the terminal: the caller frees it. */
+/* Redraw frame clipped to rows x cols, measuring characters in C.UTF-8,
+ * check that it went out as one synchronized frame, and return what the
+ * terminal got between SYNC_BEGIN and SYNC_END: the caller frees it. */
 static char *draw(const char *frame, int rows, int cols, int color)
 {
 	locale_t display = newlocale(LC_CTYPE_MASK, "C.UTF-8", (locale_t)0);
@@ -807,6 +808,13 @@ static char *draw(const char *frame, int rows, int cols, int color)
 	redraw(frame, rows, cols, color, display, out);
 	T_EQ(fclose(out), 0);
 	freelocale(display);
+
+	size_t begin = strlen(SYNC_BEGIN), end = strlen(SYNC_END);
+	T_CHECK(size >= begin + end);
+	T_CHECK(memcmp(text, SYNC_BEGIN, begin) == 0);
+	T_CHECK(strcmp(text + size - end, SYNC_END) == 0);
+	text[size - end] = '\0';
+	memmove(text, text + begin, size - end - begin + 1);
 
 	return text;
 }

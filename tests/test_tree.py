@@ -10,7 +10,8 @@ import time
 import unittest
 import uuid
 
-from test_watch import ED, PTREE, PYTHON, SLEEP, TESTS, Watch
+from test_watch import (ED, PTREE, PYTHON, SLEEP, SYNC_BEGIN, SYNC_END, TESTS,
+                        Watch)
 
 SIZE = r"\d+(?:\.\d)?[KMGT]?"
 
@@ -303,6 +304,21 @@ class TreeTests(unittest.TestCase):
         frame = watch.frame().decode()
         self.assertTrue(frame.endswith("\x1b[0m"), repr(frame))
         self.assertEqual(self.plain(frame), self.header[:5])
+
+    def test_watch_stop_ends_a_frame_cut_short(self):
+        """End the synchronized frame that a stop cuts short"""
+        # Far more text than a terminal holds unread, so the frame can't be
+        # written whole while nothing reads it.
+        pids, _, _ = self.start_tree("x" * 30000)
+        watch = Watch(self, ["--watch=60", "-p", str(pids[0])],
+                      terminal=True, rows=1000, cols=1000, env=self.env)
+        watch.read_until(SYNC_BEGIN)
+        watch.proc.send_signal(signal.SIGINT)
+        output = watch.read_to_end()
+        self.assertEqual(watch.proc.wait(timeout=2), -signal.SIGINT)
+        self.assertTrue(output.endswith(SYNC_END), output[-80:])
+        # The frame's own end never arrived.
+        self.assertNotIn(SYNC_END, output[:-len(SYNC_END)])
 
     def test_watch_cpu_tracks_each_interval_when_process_stops_and_resumes(self):
         """Refresh CPU usage as a process stops and resumes"""

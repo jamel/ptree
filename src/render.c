@@ -419,10 +419,10 @@ void redraw(const char *frame, int rows, int cols, int color,
 	/* Apply the user's character encoding to display without changing regexes. */
 	locale_t previous_locale = uselocale(display_locale);
 
-	/* Overwrite the last frame rather than clear the screen first: the
-	 * terminal may paint before it has read the whole frame, and a cleared
-	 * screen would then flash blank rows. */
-	fputs("\033[H", out);
+	/* Overwrite the last frame rather than clear the screen first: a
+	 * terminal without synchronized output may paint before it has read the
+	 * whole frame, and a cleared screen would then flash blank rows. */
+	fputs(SYNC_BEGIN "\033[H", out);
 	while (*frame && row < rows) {
 		/* Renderer-generated SGR sequences take no display columns. */
 		if (frame[0] == '\033' && frame[1] == '[') {
@@ -494,6 +494,8 @@ void redraw(const char *frame, int rows, int cols, int color,
 		/* Clipping may discard the reset at the end of a styled field. */
 		fputs("\033[0m", out);
 	}
+
+	fputs(SYNC_END, out);
 
 	if (display_locale) {
 		uselocale(previous_locale);

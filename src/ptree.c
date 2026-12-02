@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <locale.h>
+#include <poll.h>
 #include <regex.h>
 #include <signal.h>
 #include <stdio.h>
@@ -102,6 +103,43 @@ static int wait_interval(struct timespec interval, const sigset_t *signals)
 		rv = errno;
 	}
 	return rv;
+}
+
+/*
+ * A stop points stdout at /dev/null, which drops the rest of a frame it cuts
+ * short, SYNC_END included, and the terminal decides how long to wait for
+ * one before it shows anything again. Open the terminal once more, without
+ * blocking and without touching the flags the shell shares with stdout, to
+ * end the frame after a stop: -1 if it can't be opened.
+ */
+static int open_terminal(void)
+{
+	const char *path = ttyname(STDOUT_FILENO);
+
+	return path ? open(path, O_WRONLY | O_NOCTTY | O_NONBLOCK) : -1;
+}
+
+/* Send SYNC_END, giving up once the terminal takes nothing for a second, as
+ * when its output is paused. */
+static void end_frame(int terminal_fd)
+{
+	const char *text = SYNC_END;
+	size_t len = strlen(text);
+
+	while (len > 0) {
+		struct pollfd ready = { .fd = terminal_fd, .events = POLLOUT };
+		if (poll(&ready, 1, 1000) <= 0) {
+			return;
+		}
+
+		ssize_t written = write(terminal_fd, text, len);
+		if (written <= 0) {
+			return;
+		}
+
+		text += written;
+		len -= (size_t)written;
+	}
 }
 
 static void report(const char *what, int rv)
@@ -198,8 +236,10 @@ int main(int argc, char **argv)
 		    !(term && strcmp(term, "dumb") == 0);
 
 	locale_t display_locale = (locale_t)0;
+	int terminal_fd = -1;
 	if (opts.watch && terminal) {
 		display_locale = newlocale(LC_CTYPE_MASK, "", (locale_t)0);
+		terminal_fd = open_terminal();
 	}
 
 	/* Tree watch frames swap the two, keeping the last one for CPU deltas. */
@@ -267,6 +307,14 @@ int main(int argc, char **argv)
 			report("wait_interval", rv);
 			result = 1;
 		}
+	}
+
+	if (terminal_fd >= 0) {
+		if (stop_signal) {
+			end_frame(terminal_fd);
+		}
+
+		close(terminal_fd);
 	}
 
 	buff_free(frame);

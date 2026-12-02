@@ -52,11 +52,16 @@ span_t find_command_name(const char *cmdline, size_t len, const char *comm,
 int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 	   buff_t **frame);
 
+/* Synchronized output: a terminal that supports it shows nothing drawn after
+ * SYNC_BEGIN until SYNC_END, and one that doesn't ignores both. */
+#define SYNC_BEGIN "\033[?2026h"
+#define SYNC_END "\033[?2026l"
+
 /*
- * Draw frame from the top-left, clipped to rows x cols, into out, over what
- * the screen shows and erasing only the cells it leaves uncovered. Characters
- * are measured in display_locale when it is set, and the caller's locale is
- * restored afterwards.
+ * Draw frame from the top-left, clipped to rows x cols, into out between
+ * SYNC_BEGIN and SYNC_END, over what the screen shows and erasing only the
+ * cells it leaves uncovered. Characters are measured in display_locale when
+ * it is set, and the caller's locale is restored afterwards.
  */
 void redraw(const char *frame, int rows, int cols, int color,
 	    locale_t display_locale, FILE *out);

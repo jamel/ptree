@@ -15,6 +15,8 @@ import uuid
 from pathlib import Path
 
 
+SYNC_BEGIN = b"\x1b[?2026h"
+SYNC_END = b"\x1b[?2026l"
 HOME = b"\x1b[H"
 EL = b"\x1b[K"
 ED = b"\x1b[J"
@@ -85,11 +87,31 @@ class Watch:
         result, self.buffer = self.buffer[:end], self.buffer[end:]
         return result
 
+    def read_to_end(self, timeout=3):
+        """Return the rest of the output, once ptree has closed it."""
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not select.select([self.fd], [], [], remaining)[0]:
+                raise AssertionError(f"timed out waiting for the end: {self.buffer[-200:]!r}")
+            try:
+                chunk = os.read(self.fd, 65536)
+            except OSError:
+                # A terminal whose last writer has closed it fails the read.
+                chunk = b""
+            if not chunk:
+                break
+            self.buffer += chunk
+        result, self.buffer = self.buffer, b""
+        return result
+
     def frame(self):
-        self.read_until(HOME)
-        result = self.read_until(HOME)
-        self.buffer = HOME + self.buffer
-        return result[:-len(HOME)]
+        """Return the next whole frame on the terminal, after its cursor home."""
+        self.read_until(SYNC_BEGIN)
+        frame = self.read_until(SYNC_END)[:-len(SYNC_END)]
+        if not frame.startswith(HOME):
+            raise AssertionError(f"frame doesn't start at home: {frame!r}")
+        return frame[len(HOME):]
 
     def screen(self):
         """Return the next frame's text, without the sequences that erase what
