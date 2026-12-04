@@ -4,7 +4,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/stat.h>
-#include <unistd.h>
 
 #include "proc_linux.h"
 #include "suites.h"
@@ -241,40 +240,6 @@ static void test_linux_scan_crosses_dirent_buffer(void)
 	t_tmpdir_free(root);
 }
 
-/* Scan every process and check that this one is there with its parent. */
-static void scan_finds_self(proc_backend_t *backend)
-{
-	bool found = false;
-
-	T_OK(proc_scan_start(backend));
-	for (;;) {
-		proc_t proc = { 0 };
-		int rv = proc_scan_next(backend, &proc);
-		if (rv == ENOENT) {
-			break;
-		}
-
-		T_OK(rv);
-		if (proc.pid == getpid()) {
-			T_EQ(proc.ppid, getppid());
-			found = true;
-		}
-	}
-
-	T_CHECK(found);
-}
-
-static void test_linux_rescan_finds_self(void)
-{
-	proc_backend_t *backend;
-	proc_system_t sys;
-
-	T_OK(proc_backend_open(&backend, &sys));
-	scan_finds_self(backend);
-	scan_finds_self(backend);
-	proc_backend_close(backend);
-}
-
 static void test_linux_read_cmdline_appends(void)
 {
 	char *root = t_tmpdir();
@@ -311,6 +276,5 @@ void backend_suite(void)
 	T_RUN(test_linux_scan_skips_vanished_and_others);
 	T_RUN(test_linux_missing_pid_max);
 	T_RUN(test_linux_scan_crosses_dirent_buffer);
-	T_RUN(test_linux_rescan_finds_self);
 	T_RUN(test_linux_read_cmdline_appends);
 }

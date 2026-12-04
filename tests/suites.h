@@ -10,5 +10,7 @@ void collect_suite(void);
 void render_suite(void);
 /* Run the tests of command-line parsing in opts.c. */
 void opts_suite(void);
+/* Run the shared process backend tests. */
+void proc_suite(void);
 /* Run the tests of the OS backend that build/tests/utest-os links. */
 void backend_suite(void);

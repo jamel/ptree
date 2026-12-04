@@ -49,6 +49,7 @@ UTEST_SRC := \
 UTEST_OS_SRC := \
 	tests/utest_os.c \
 	tests/test.c \
+	tests/test_proc.c \
 	$(BACKEND_TEST)
 TEST_PROGRAMS := \
 	build/tests/utest \
