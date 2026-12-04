@@ -1,16 +1,21 @@
 #define _POSIX_C_SOURCE 200809L
 
 #include <errno.h>
+#include <string.h>
 #include <time.h>
 
 #include "collect.h"
 
 static void join_args(char *data, size_t n)
 {
-	for (size_t i = 0; i < n; i++) {
-		if (data[i] == '\0') {
-			data[i] = ' ';
+	char *end = data + n;
+	while (data < end) {
+		char *nul = memchr(data, '\0', (size_t)(end - data));
+		if (!nul) {
+			break;
 		}
+		*nul = ' ';
+		data = nul + 1;
 	}
 }
 

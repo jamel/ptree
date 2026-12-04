@@ -122,9 +122,17 @@ int main(int argc, char **argv)
 			buff->len = 0;
 			result = proc_read_cmdline(backend, self.pid, &buff);
 			/* Join the arguments, as collect does. */
-			for (size_t j = 0; result == 0 && j < buff->len; j++) {
-				if (buff->data[j] == '\0') {
-					buff->data[j] = ' ';
+			if (result == 0) {
+				char *at = buff->data;
+				char *end = at + buff->len;
+				while (at < end) {
+					char *nul = memchr(at, '\0',
+							   (size_t)(end - at));
+					if (!nul) {
+						break;
+					}
+					*nul = ' ';
+					at = nul + 1;
 				}
 			}
 
