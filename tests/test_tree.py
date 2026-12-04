@@ -10,8 +10,8 @@ import time
 import unittest
 import uuid
 
-from test_watch import (ED, PTREE, PYTHON, SLEEP, SYNC_BEGIN, SYNC_END, TESTS,
-                        Watch)
+from test_watch import (ED, PTREE, PYTHON, SHOW_CURSOR, SLEEP, SYNC_BEGIN,
+                        SYNC_END, TESTS, Watch)
 
 SIZE = r"\d+(?:\.\d)?[KMGT]?"
 
@@ -316,7 +316,7 @@ class TreeTests(unittest.TestCase):
         watch.proc.send_signal(signal.SIGINT)
         output = watch.read_to_end()
         self.assertEqual(watch.proc.wait(timeout=2), -signal.SIGINT)
-        self.assertTrue(output.endswith(SYNC_END), output[-80:])
+        self.assertTrue(output.endswith(SHOW_CURSOR + SYNC_END), output[-80:])
         # The frame's own end never arrived.
         self.assertNotIn(SYNC_END, output[:-len(SYNC_END)])
 

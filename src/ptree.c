@@ -110,7 +110,7 @@ static int wait_interval(struct timespec interval, const sigset_t *signals)
  * short, SYNC_END included, and the terminal decides how long to wait for
  * one before it shows anything again. Open the terminal once more, without
  * blocking and without touching the flags the shell shares with stdout, to
- * end the frame after a stop: -1 if it can't be opened.
+ * restore the cursor and end the frame after a stop: -1 if it can't be opened.
  */
 static int open_terminal(void)
 {
@@ -119,11 +119,11 @@ static int open_terminal(void)
 	return path ? open(path, O_WRONLY | O_NOCTTY | O_NONBLOCK) : -1;
 }
 
-/* Send SYNC_END, giving up once the terminal takes nothing for a second, as
- * when its output is paused. */
-static void end_frame(int terminal_fd)
+/* Show the cursor and end any interrupted frame, giving up once the terminal
+ * takes nothing for a second, as when its output is paused. */
+static void restore_terminal(int terminal_fd)
 {
-	const char *text = SYNC_END;
+	const char *text = "\033[?25h" SYNC_END;
 	size_t len = strlen(text);
 
 	while (len > 0) {
@@ -236,10 +236,8 @@ int main(int argc, char **argv)
 		    !(term && strcmp(term, "dumb") == 0);
 
 	locale_t display_locale = (locale_t)0;
-	int terminal_fd = -1;
 	if (opts.watch && terminal) {
 		display_locale = newlocale(LC_CTYPE_MASK, "", (locale_t)0);
-		terminal_fd = open_terminal();
 	}
 
 	/* Tree watch frames swap the two, keeping the last one for CPU deltas. */
@@ -273,6 +271,15 @@ int main(int argc, char **argv)
 		if (!opts.use_filter && opts.root < sys.pid_min) {
 			fprintf(stderr, "invalid pid: %s\n", opts.root_arg);
 			result = 2;
+		}
+	}
+
+	int terminal_fd = -1;
+	if (result == 0 && opts.watch && terminal) {
+		terminal_fd = open_terminal();
+		/* Hide only when cleanup can still reach the terminal after a stop. */
+		if (terminal_fd >= 0) {
+			fputs("\033[?25l", stdout);
 		}
 	}
 
@@ -310,10 +317,7 @@ int main(int argc, char **argv)
 	}
 
 	if (terminal_fd >= 0) {
-		if (stop_signal) {
-			end_frame(terminal_fd);
-		}
-
+		restore_terminal(terminal_fd);
 		close(terminal_fd);
 	}
 

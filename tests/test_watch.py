@@ -17,6 +17,8 @@ from pathlib import Path
 
 SYNC_BEGIN = b"\x1b[?2026h"
 SYNC_END = b"\x1b[?2026l"
+HIDE_CURSOR = b"\x1b[?25l"
+SHOW_CURSOR = b"\x1b[?25h"
 HOME = b"\x1b[H"
 EL = b"\x1b[K"
 ED = b"\x1b[J"
@@ -161,6 +163,23 @@ class WatchTests(unittest.TestCase):
                 watch = Watch(self, [*args, "-c", "-p", str(root.pid)])
                 for _ in range(2):
                     self.assertEqual(watch.read_until(b"\n"), f"{root.pid}\n".encode())
+
+    def test_terminal_hides_cursor_until_stopped(self):
+        """Hide the cursor while watching and restore it on shutdown"""
+        root = self.process(["sleep", "60"])
+        for flags in ([], ["-l"], ["-c"]):
+            for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGPIPE):
+                with self.subTest(flags=flags, signal=signum):
+                    watch = Watch(self, ["--watch=0.05", *flags, "-p",
+                                         str(root.pid)], terminal=True)
+                    first = watch.read_until(SYNC_END)
+                    self.assertIn(HIDE_CURSOR, first[:first.index(SYNC_BEGIN)])
+                    self.assertNotIn(SHOW_CURSOR, first)
+                    self.assertNotIn(SHOW_CURSOR, watch.read_until(SYNC_END))
+                    watch.proc.send_signal(signum)
+                    self.assertEqual(watch.proc.wait(timeout=2), -signum)
+                    self.assertTrue(watch.read_to_end().endswith(SHOW_CURSOR + SYNC_END))
+                    self.assertEqual(watch.proc.stderr.read(), b"")
 
     def test_terminal_refreshes_children_and_clears_shorter_frames(self):
         """Update child PIDs and erase stale terminal rows"""
