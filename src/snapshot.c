@@ -125,13 +125,13 @@ int link_children(snapshot_t *snap, int scan_order)
 	proc_t *procs = snap->procs;
 	size_t n = snap->n;
 
-	int rv = buff_reserve(&snap->queue, n * sizeof(size_t));
+	int rv = buff_reserve(&snap->queue, n * sizeof(uint32_t));
 	if (rv != 0) {
 		return rv;
 	}
 
 	const pid_key_t *keys = (const pid_key_t *)snap->keys->data;
-	size_t *queue = (size_t *)snap->queue->data;
+	uint32_t *queue = (uint32_t *)snap->queue->data;
 	snap->queue->len = n * sizeof(*queue);
 	for (size_t i = 0; i < n; i++) {
 		queue[i] = scan_order ? i : keys[i].index;
@@ -155,7 +155,7 @@ int link_children(snapshot_t *snap, int scan_order)
 void select_procs(snapshot_t *snap)
 {
 	proc_t *procs = snap->procs;
-	size_t *queue = (size_t *)snap->queue->data;
+	uint32_t *queue = (uint32_t *)snap->queue->data;
 	size_t head = 0, tail = 0;
 
 	for (size_t i = 0; i < snap->n; i++) {

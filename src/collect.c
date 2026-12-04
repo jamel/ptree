@@ -131,13 +131,13 @@ static int walk(proc_backend_t *backend, const collect_query_t *query,
 {
 	proc_t *procs = snap->procs;
 
-	int rv = buff_reserve(&snap->stack, snap->n * sizeof(size_t));
+	int rv = buff_reserve(&snap->stack, snap->n * sizeof(uint32_t));
 	if (rv != 0) {
 		return rv;
 	}
 
 	const pid_key_t *keys = (const pid_key_t *)snap->keys->data;
-	size_t *queue = (size_t *)snap->stack->data;
+	uint32_t *queue = (uint32_t *)snap->stack->data;
 	size_t head = 0, tail = 0;
 	for (size_t k = 0; k < snap->n; k++) {
 		size_t i = keys[k].index;

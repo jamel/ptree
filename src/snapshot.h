@@ -26,8 +26,8 @@ typedef struct {
 	struct timespec sampled_at;
 	buff_t *table; /* storage behind procs, when collected */
 	buff_t *keys; /* a pid_key_t per process, sorted by PID */
-	buff_t *queue; /* indexes for output order */
-	buff_t *stack; /* indexes for collect's and render's tree walks */
+	buff_t *queue; /* uint32_t indexes for output order */
+	buff_t *stack; /* uint32_t indexes for collect's and render's tree walks */
 	buff_t *commands; /* command lines, each NUL-terminated */
 } snapshot_t;
 

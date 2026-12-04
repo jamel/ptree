@@ -229,7 +229,7 @@ static int print_usage(const view_t *view, const proc_t *proc,
 }
 
 /* Print the branches from a row's ancestors down to it. */
-static int print_branches(const proc_t *procs, const size_t *ancestors,
+static int print_branches(const proc_t *procs, const uint32_t *ancestors,
 			  size_t depth, int color, buff_t **frame)
 {
 	if (!depth) {
@@ -309,12 +309,12 @@ static int print_forest(const view_t *view, snapshot_t *current,
 				   1e9;
 	}
 
-	int rv = buff_reserve(&current->stack, current->n * sizeof(size_t));
+	int rv = buff_reserve(&current->stack, current->n * sizeof(uint32_t));
 	if (rv != 0) {
 		return rv;
 	}
 
-	size_t *ancestors = (size_t *)current->stack->data;
+	uint32_t *ancestors = (uint32_t *)current->stack->data;
 
 	rv = buff_printf(frame, "%s%*s %*s %*s %s%s\n", color ? SGR_BOLD : "",
 			 view->pid_width, "PID", view->cpu_width, "%CPU",
@@ -383,7 +383,7 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 		return print_forest(view, current, previous, frame);
 	}
 
-	const size_t *queue = (const size_t *)current->queue->data;
+	const uint32_t *queue = (const uint32_t *)current->queue->data;
 	size_t n = current->queue->len / sizeof(*queue);
 	char separator = view->format == FORMAT_COMMA ? ',' : '\n';
 	for (size_t i = 0; i < n; i++) {

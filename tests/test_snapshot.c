@@ -83,7 +83,7 @@ static size_t children(const snapshot_t *snap, pid_t pid, pid_t *out)
 /* The PIDs select_procs left in the queue, in order, into out. */
 static size_t queued(const snapshot_t *snap, pid_t *out)
 {
-	const size_t *queue = (const size_t *)snap->queue->data;
+	const uint32_t *queue = (const uint32_t *)snap->queue->data;
 	size_t n = snap->queue->len / sizeof(*queue);
 
 	for (size_t i = 0; i < n; i++) {
