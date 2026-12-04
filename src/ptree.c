@@ -295,7 +295,7 @@ int main(int argc, char **argv)
 
 		/* A stop discards the rest of the frame, so a write it
 		 * interrupted is expected to fail. */
-		if (fflush(stdout) != 0 && !stop_signal) {
+		if ((fflush(stdout) != 0 || ferror(stdout)) && !stop_signal) {
 			perror("stdout");
 			result = 1;
 		}

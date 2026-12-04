@@ -149,6 +149,24 @@ class StatsTests(unittest.TestCase):
         self.assertIn("snapshot.table", rows)
         self.assertEqual(rows["frame"]["reallocs"], 0)
 
+    @unittest.skipUnless(sys.platform.startswith("linux"), "/dev/full is Linux-only")
+    def test_large_stdout_write_failure(self):
+        """Report failure when a large frame cannot be written to stdout"""
+        # Exceed the 64 KiB stdout buffer so fwrite itself must write.
+        root = subprocess.Popen(["ptree-stats-" + "x" * 120000, "60"],
+                                executable=SLEEP)
+        self.addCleanup(root.wait, timeout=2)
+        self.addCleanup(root.terminate)
+        for mode in MODES:
+            with self.subTest(mode=mode), open("/dev/full", "wb") as sink:
+                result = subprocess.run([PTREE, *mode, "-p", str(root.pid)],
+                                        stdout=sink, stderr=subprocess.PIPE,
+                                        text=True, timeout=3)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertTrue(result.stderr.startswith("stdout: "), result.stderr)
+                if "--stats" in mode:
+                    self.report(result.stderr)
+
     def test_watch_signals_report_combined_snapshots(self):
         """Combine both snapshots and report before exiting on SIGINT or SIGTERM"""
         for signum in (signal.SIGINT, signal.SIGTERM):
