@@ -30,6 +30,7 @@
 #include "proc.h"
 #include "render.h"
 #include "snapshot.h"
+#include "terminal.h"
 
 static volatile sig_atomic_t stop_signal;
 
@@ -123,7 +124,7 @@ static int open_terminal(void)
  * takes nothing for a second, as when its output is paused. */
 static void restore_terminal(int terminal_fd)
 {
-	const char *text = "\033[?25h" SYNC_END;
+	const char *text = SHOW_CURSOR SYNC_END;
 	size_t len = strlen(text);
 
 	while (len > 0) {
@@ -279,7 +280,7 @@ int main(int argc, char **argv)
 		terminal_fd = open_terminal();
 		/* Hide only when cleanup can still reach the terminal after a stop. */
 		if (terminal_fd >= 0) {
-			fputs("\033[?25l", stdout);
+			fputs(HIDE_CURSOR, stdout);
 		}
 	}
 

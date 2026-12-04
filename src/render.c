@@ -13,18 +13,19 @@
 #include "mem.h"
 #include "render.h"
 #include "snapshot.h"
+#include "terminal.h"
 
 const char *usage_color(double value, double yellow, double red)
 {
 	if (value >= red) {
-		return "\033[31m";
+		return SGR_RED;
 	}
 
 	if (value >= yellow) {
-		return "\033[33m";
+		return SGR_YELLOW;
 	}
 
-	return "\033[32m";
+	return SGR_GREEN;
 }
 
 void format_size(char *text, size_t size, uint64_t bytes)
@@ -169,7 +170,7 @@ static int print_command(const char *command, size_t n, span_t name, int color,
 	}
 
 	if (name.start) {
-		int rv = print_string("\033[90m", frame);
+		int rv = print_string(SGR_GRAY, frame);
 		if (rv != 0) {
 			return rv;
 		}
@@ -180,7 +181,7 @@ static int print_command(const char *command, size_t n, span_t name, int color,
 		}
 	}
 
-	int rv = print_string("\033[97m", frame);
+	int rv = print_string(SGR_BRIGHT_WHITE, frame);
 	if (rv != 0) {
 		return rv;
 	}
@@ -190,7 +191,7 @@ static int print_command(const char *command, size_t n, span_t name, int color,
 		return rv;
 	}
 
-	rv = print_string("\033[0m", frame);
+	rv = print_string(SGR_RESET, frame);
 	if (rv != 0) {
 		return rv;
 	}
@@ -204,11 +205,11 @@ static int print_usage(const view_t *view, const proc_t *proc,
 		       double interval, buff_t **frame)
 {
 	int color = view->color;
-	const char *reset = color ? "\033[0m" : "";
+	const char *reset = color ? SGR_RESET : "";
 
 	if (proc->usage_hidden) {
 		return buff_printf(frame, "%s%*d%s %*s %*s ",
-				   color ? "\033[36m" : "", view->pid_width,
+				   color ? SGR_CYAN : "", view->pid_width,
 				   (int)proc->pid, reset, view->cpu_width, "-",
 				   view->mem_width, "-");
 	}
@@ -222,7 +223,7 @@ static int print_usage(const view_t *view, const proc_t *proc,
 	format_size(rss, sizeof(rss), bytes);
 
 	return buff_printf(frame, "%s%*d%s %s%*.1f%s %s%*s%s ",
-			   color ? "\033[36m" : "", view->pid_width,
+			   color ? SGR_CYAN : "", view->pid_width,
 			   (int)proc->pid, reset, cpu_color, view->cpu_width,
 			   cpu, reset, mem_color, view->mem_width, rss, reset);
 }
@@ -236,7 +237,7 @@ static int print_branches(const proc_t *procs, const size_t *ancestors,
 	}
 
 	if (color) {
-		int rv = print_string("\033[2m", frame);
+		int rv = print_string(SGR_DIM, frame);
 		if (rv != 0) {
 			return rv;
 		}
@@ -252,7 +253,7 @@ static int print_branches(const proc_t *procs, const size_t *ancestors,
 		}
 	}
 
-	return buff_printf(frame, " \\_ %s", color ? "\033[0m" : "");
+	return buff_printf(frame, " \\_ %s", color ? SGR_RESET : "");
 }
 
 /* End a row with its command line, or [comm] when that is empty or
@@ -316,10 +317,10 @@ static int print_forest(const view_t *view, snapshot_t *current,
 
 	size_t *ancestors = (size_t *)current->stack->data;
 
-	rv = buff_printf(frame, "%s%*s %*s %*s %s%s\n", color ? "\033[1m" : "",
+	rv = buff_printf(frame, "%s%*s %*s %*s %s%s\n", color ? SGR_BOLD : "",
 			 view->pid_width, "PID", view->cpu_width, "%CPU",
 			 view->mem_width, "RSS", "COMMAND",
-			 color ? "\033[0m" : "");
+			 color ? SGR_RESET : "");
 	if (rv != 0) {
 		return rv;
 	}
@@ -407,7 +408,7 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 static void erase_rest_of_row(int col, int cols, FILE *out)
 {
 	if (col < cols) {
-		fputs("\033[K", out);
+		fputs(ERASE_LINE, out);
 	}
 }
 
@@ -422,7 +423,7 @@ void redraw(const char *frame, int rows, int cols, int color,
 	/* Overwrite the last frame rather than clear the screen first: a
 	 * terminal without synchronized output may paint before it has read the
 	 * whole frame, and a cleared screen would then flash blank rows. */
-	fputs(SYNC_BEGIN "\033[H", out);
+	fputs(SYNC_BEGIN CURSOR_HOME, out);
 	while (*frame && row < rows) {
 		/* Renderer-generated SGR sequences take no display columns. */
 		if (frame[0] == '\033' && frame[1] == '[') {
@@ -484,15 +485,15 @@ void redraw(const char *frame, int rows, int cols, int color,
 	/* A frame shorter than the screen leaves the last one's lower rows. */
 	if (row < rows) {
 		if (col < cols) {
-			fputs("\033[J", out);
+			fputs(ERASE_DISPLAY, out);
 		} else if (row + 1 < rows) {
-			fputs("\n\033[J", out);
+			fputs("\n" ERASE_DISPLAY, out);
 		}
 	}
 
 	if (color && *frame) {
 		/* Clipping may discard the reset at the end of a styled field. */
-		fputs("\033[0m", out);
+		fputs(SGR_RESET, out);
 	}
 
 	fputs(SYNC_END, out);

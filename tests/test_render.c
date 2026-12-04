@@ -11,6 +11,7 @@
 #include "render.h"
 #include "snapshot.h"
 #include "suites.h"
+#include "terminal.h"
 #include "test.h"
 
 /* PID width 7 and CPU width 5. */
