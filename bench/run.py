@@ -23,6 +23,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sizes", nargs="+", type=positive, default=[1000, 5000, 10000])
     parser.add_argument("--samples", type=positive, default=7)
+    parser.add_argument("--scenario", choices=["balanced", "wide", "deep", "forest", "overlap"],
+                        default="balanced", help="process-tree scenario for list, tree, and watch")
     parser.add_argument("--modes", nargs="+", choices=["list", "tree", "watch", "commands",
                                                      "commands-color", "redraw"],
                         default=["list", "tree", "watch", "commands", "commands-color", "redraw"])
@@ -37,7 +39,7 @@ def main():
     print(f"# {platform.platform()}; build: {shlex.join(compiler + flags)}; "
           f"samples={args.samples}; LC_ALL=C.UTF-8", file=sys.stderr)
     writer = csv.writer(sys.stdout)
-    writer.writerow(["mode", "size", "median_ms", "min_ms", "max_ms"])
+    writer.writerow(["mode", "scenario", "size", "median_ms", "min_ms", "max_ms"])
     with tempfile.TemporaryDirectory(prefix="ptree-benchmark-") as directory:
         binary = Path(directory) / "benchmark"
         sources = ["bench/benchmark.c", "src/mem.c", "src/snapshot.c", "src/collect.c",
@@ -48,7 +50,7 @@ def main():
                         *shlex.split(os.environ.get("LDLIBS", ""))], check=True)
         for n in args.sizes:
             for mode in args.modes:
-                command = [str(binary), mode, str(n)]
+                command = [str(binary), mode, str(n), args.scenario]
                 if mode.startswith("commands"):
                     command.append("x" * 8192)  # Exercise dynamic buffer growth.
                 samples = []
@@ -57,7 +59,7 @@ def main():
                                          text=True, check=True, env={**os.environ, "LC_ALL": "C.UTF-8"})
                     samples.append(float(run.stderr))
                 samples = samples[1:]  # One untimed warmup run per case.
-                writer.writerow([mode, n, *(f"{value:.6f}" for value in (
+                writer.writerow([mode, args.scenario, n, *(f"{value:.6f}" for value in (
                     statistics.median(samples), min(samples), max(samples)))])
                 sys.stdout.flush()
 

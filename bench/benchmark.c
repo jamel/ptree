@@ -27,6 +27,7 @@ int main(int argc, char **argv)
 	}
 
 	const char *mode = argv[1];
+	const char *scenario = argc > 3 ? argv[3] : "balanced";
 	size_t n = strtoul(argv[2], NULL, 10);
 	if (!n || n > 1000000) {
 		return 2;
@@ -40,10 +41,20 @@ int main(int argc, char **argv)
 	}
 
 	for (size_t i = 0; i < n; i++) {
+		pid_t ppid = i ? SYNTHETIC_PID + (pid_t)((i - 1) / 2) : 0;
+		if (strcmp(scenario, "wide") == 0) {
+			ppid = i ? SYNTHETIC_PID : 0;
+		} else if (strcmp(scenario, "deep") == 0) {
+			ppid = i ? SYNTHETIC_PID + (pid_t)i - 1 : 0;
+		} else if (strcmp(scenario, "forest") == 0) {
+			ppid = 0;
+		}
+
 		procs[i] = (proc_t){
 			.pid = SYNTHETIC_PID + (pid_t)i,
-			.ppid = i ? SYNTHETIC_PID + (pid_t)((i - 1) / 2) : 0,
-			.matched = i == 0,
+			.ppid = ppid,
+			.matched = ppid == 0 ||
+				   strcmp(scenario, "overlap") == 0,
 			.start_ns = 1,
 			.utime_ns = 1000000000ULL,
 		};
