@@ -106,7 +106,7 @@ class StatsTests(unittest.TestCase):
 
     @staticmethod
     def purposes():
-        """Every buffer is allocated up front, whether or not it is used"""
+        """Buffer purposes shared by all output modes"""
         names = {"frame", "snapshot.table", "snapshot.keys", "snapshot.queue",
                  "snapshot.stack", "snapshot.commands"}
         if sys.platform == "darwin":
@@ -128,7 +128,8 @@ class StatsTests(unittest.TestCase):
         self.assertEqual(result.stdout, plain.stdout)
         rows = self.report(result.stderr)
         self.assertEqual(set(rows), self.purposes())
-        self.assertEqual(rows["frame"]["allocs"], 1)
+        for name, row in rows.items():
+            self.assertEqual(row["allocs"], 1, name)
         self.assertEqual(rows["frame"]["peak_bytes"], 4096)
 
     def test_tree_buffers_are_tagged(self):
@@ -136,7 +137,10 @@ class StatsTests(unittest.TestCase):
         result = subprocess.run([PTREE, "--stats", "-p", str(self.root.pid)],
                                 capture_output=True, text=True, timeout=3)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(set(self.report(result.stderr)), self.purposes())
+        rows = self.report(result.stderr)
+        self.assertEqual(set(rows), self.purposes())
+        for name, row in rows.items():
+            self.assertEqual(row["allocs"], 1, name)
 
     def test_runtime_error_still_reports_after_cleanup(self):
         """Print balanced statistics even when the requested PID is missing"""
@@ -186,12 +190,16 @@ class StatsTests(unittest.TestCase):
 
     def test_watch_signal_interrupts_long_sleep(self):
         """A shutdown signal wakes a long watch interval promptly"""
-        watch = Watch(self, ["--stats", "--watch=60", "-l", "-p",
-                             str(self.root.pid)])
-        watch.read_until(b"\n")
-        watch.proc.send_signal(signal.SIGINT)
-        self.assertEqual(watch.proc.wait(timeout=2), -signal.SIGINT)
-        self.report(watch.proc.stderr.read().decode())
+        for flag in ("-l", "-c"):
+            with self.subTest(format=flag):
+                watch = Watch(self, ["--stats", "--watch=60", flag, "-p",
+                                     str(self.root.pid)])
+                watch.read_until(b"\n")
+                watch.proc.send_signal(signal.SIGINT)
+                self.assertEqual(watch.proc.wait(timeout=2), -signal.SIGINT)
+                rows = self.report(watch.proc.stderr.read().decode())
+                for name, row in rows.items():
+                    self.assertEqual(row["allocs"], 1, name)
 
     def test_watch_signal_interrupts_blocked_output(self):
         """Stop and report even when a large frame fills an unread stdout pipe"""

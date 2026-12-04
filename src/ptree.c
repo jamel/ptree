@@ -257,21 +257,34 @@ int main(int argc, char **argv)
 	if (rv != 0) {
 		report("sigaction", rv);
 		result = 1;
-	} else if ((rv = snapshot_init(&snapshots[0])) != 0 ||
-		   (rv = snapshot_init(&snapshots[1])) != 0) {
-		report("snapshot_init", rv);
-		result = 1;
-	} else if (!(frame = buff_new(MEM_FRAME, BUFF_DEFAULT_CAP))) {
-		report("buff_new", ENOMEM);
-		result = 1;
-	} else if ((rv = proc_backend_open(&backend, &sys)) != 0) {
-		report("proc_backend_open", rv);
-		result = 1;
-	} else {
-		view_init(opts.format, color, &sys, &view);
-		if (!opts.use_filter && opts.root < sys.pid_min) {
-			fprintf(stderr, "invalid pid: %s\n", opts.root_arg);
-			result = 2;
+	}
+
+	if (result == 0) {
+		rv = snapshot_init(current);
+		if (rv == 0 && history) {
+			rv = snapshot_init(previous);
+		}
+
+		if (rv != 0) {
+			report("snapshot_init", rv);
+			result = 1;
+		}
+	}
+
+	if (result == 0) {
+		if (!(frame = buff_new(MEM_FRAME, BUFF_DEFAULT_CAP))) {
+			report("buff_new", ENOMEM);
+			result = 1;
+		} else if ((rv = proc_backend_open(&backend, &sys)) != 0) {
+			report("proc_backend_open", rv);
+			result = 1;
+		} else {
+			view_init(opts.format, color, &sys, &view);
+			if (!opts.use_filter && opts.root < sys.pid_min) {
+				fprintf(stderr, "invalid pid: %s\n",
+					opts.root_arg);
+				result = 2;
+			}
 		}
 	}
 
