@@ -102,13 +102,13 @@ $(FLAGS_STAMP): | build
 	@printf '%s\n' '$(BUILD_FLAGS)' > $@
 
 build/tests/utest: $(UTEST_SRC) tests/test.h tests/suites.h tests/fake_backend.h $(LIB_OBJ) $(HEADERS) $(FLAGS_STAMP) | build/tests
-	$(CC) $(CFLAGS) -Isrc -o $@ $(UTEST_SRC) $(LIB_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o $@ $(UTEST_SRC) $(LIB_OBJ) $(LDLIBS)
 
 build/tests/utest-os: $(UTEST_OS_SRC) tests/test.h tests/suites.h build/mem.o $(BACKEND_OBJ) $(HEADERS) $(FLAGS_STAMP) | build/tests
-	$(CC) $(CFLAGS) -Isrc -o $@ $(UTEST_OS_SRC) build/mem.o $(BACKEND_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -Isrc -o $@ $(UTEST_OS_SRC) build/mem.o $(BACKEND_OBJ) $(LDLIBS)
 
 build/tests/sleep build/tests/a-very-long-sleeper-name: tests/sleeper.c $(FLAGS_STAMP) | build/tests
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $<
 
 build build/tests:
 	mkdir -p $@
