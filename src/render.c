@@ -253,7 +253,7 @@ static int print_branches(const proc_t *procs, const uint32_t *ancestors,
 		}
 	}
 
-	return buff_printf(frame, " \\_ %s", color ? SGR_RESET : "");
+	return print_string(color ? " \\_ " SGR_RESET : " \\_ ", frame);
 }
 
 /* End a row with its command line, or [comm] when that is empty or
