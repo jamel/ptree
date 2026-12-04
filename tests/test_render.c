@@ -392,6 +392,33 @@ static void test_render_tree_sorts_branches(void)
 	buff_free(frame);
 }
 
+/* Call render directly so switching formats doesn't rebuild selection. */
+static void test_render_tree_preserves_list(void)
+{
+	const char *expected = "10\n40\n70\n90\n20\n50\n60\n";
+	proc_t procs[7];
+	snapshot_t snap;
+	view_t view;
+	buff_t *frame = t_buff_new(MEM_FRAME, 0);
+
+	overlapping(procs, &snap);
+	view_init(FORMAT_LINES, 0, &sys, &view);
+	T_OK(render(&view, &snap, NULL, &frame));
+	T_STREQ(frame->data, expected);
+
+	view.format = FORMAT_TREE;
+	frame->len = 0;
+	T_OK(render(&view, &snap, NULL, &frame));
+
+	view.format = FORMAT_LINES;
+	frame->len = 0;
+	T_OK(render(&view, &snap, NULL, &frame));
+	T_STREQ(frame->data, expected);
+
+	snapshot_free(&snap);
+	buff_free(frame);
+}
+
 /* A PID the scan reported twice is listed twice, without looping. */
 static void test_render_lists_repeated_pid(void)
 {
@@ -913,6 +940,7 @@ void render_suite(void)
 	T_RUN(test_render_cpu_usage);
 	T_RUN(test_render_lists_in_discovery_order);
 	T_RUN(test_render_tree_sorts_branches);
+	T_RUN(test_render_tree_preserves_list);
 	T_RUN(test_render_lists_repeated_pid);
 	T_RUN(test_render_roots_skip_unselected_siblings);
 	T_RUN(test_render_hidden_usage);

@@ -295,8 +295,7 @@ static int print_command_line(const view_t *view, const snapshot_t *current,
 
 /* Render the tree under each root, from the child lists linked in PID order. */
 static int print_forest(const view_t *view, snapshot_t *current,
-			const snapshot_t *previous, const size_t *roots,
-			size_t nroots, buff_t **frame)
+			const snapshot_t *previous, buff_t **frame)
 {
 	const proc_t *procs = current->procs;
 	int color = view->color;
@@ -325,40 +324,50 @@ static int print_forest(const view_t *view, snapshot_t *current,
 		return rv;
 	}
 
-	size_t depth = 0, root = 0;
-	for (size_t cur = nroots ? roots[0] : UINT32_MAX; cur != UINT32_MAX;) {
-		const proc_t *proc = &procs[cur];
-		rv = print_usage(view, proc, previous, current->uptime,
-				 interval, frame);
-		if (rv != 0) {
-			return rv;
-		}
-
-		rv = print_branches(procs, ancestors, depth, color, frame);
-		if (rv != 0) {
-			return rv;
-		}
-
-		rv = print_command_line(view, current, proc, frame);
-		if (rv != 0) {
-			return rv;
-		}
-
-		if (proc->child != UINT32_MAX) {
-			ancestors[depth++] = cur;
-			cur = proc->child;
+	const pid_key_t *keys = (const pid_key_t *)current->keys->data;
+	for (size_t k = 0; k < current->n; k++) {
+		size_t root = keys[k].index;
+		size_t parent = procs[root].parent;
+		if (!procs[root].matched ||
+		    (parent != UINT32_MAX && procs[parent].selected)) {
 			continue;
 		}
 
-		while (depth > 0 && procs[cur].sibling == UINT32_MAX) {
-			cur = ancestors[--depth];
-		}
+		size_t depth = 0, cur = root;
+		for (;;) {
+			const proc_t *proc = &procs[cur];
+			rv = print_usage(view, proc, previous, current->uptime,
+					 interval, frame);
+			if (rv != 0) {
+				return rv;
+			}
 
-		if (depth > 0) {
+			rv = print_branches(procs, ancestors, depth, color,
+					    frame);
+			if (rv != 0) {
+				return rv;
+			}
+
+			rv = print_command_line(view, current, proc, frame);
+			if (rv != 0) {
+				return rv;
+			}
+
+			if (proc->child != UINT32_MAX) {
+				ancestors[depth++] = cur;
+				cur = proc->child;
+				continue;
+			}
+
+			while (depth > 0 && procs[cur].sibling == UINT32_MAX) {
+				cur = ancestors[--depth];
+			}
+
+			/* A root's sibling belongs to its unselected parent. */
+			if (depth == 0) {
+				break;
+			}
 			cur = procs[cur].sibling;
-		} else {
-			/* A root's sibling link belongs to its unselected parent. */
-			cur = ++root < nroots ? roots[root] : UINT32_MAX;
 		}
 	}
 
@@ -371,22 +380,7 @@ int render(const view_t *view, snapshot_t *current, const snapshot_t *previous,
 	proc_t *procs = current->procs;
 
 	if (view->format == FORMAT_TREE) {
-		const pid_key_t *keys = (const pid_key_t *)current->keys->data;
-		size_t *roots = (size_t *)current->queue->data;
-		size_t nroots = 0;
-		for (size_t k = 0; k < current->n; k++) {
-			size_t i = keys[k].index;
-			size_t parent = procs[i].parent;
-			if (procs[i].matched &&
-			    (parent == UINT32_MAX || !procs[parent].selected)) {
-				roots[nroots++] = i;
-			}
-		}
-
-		current->queue->len = nroots * sizeof(*roots);
-
-		return print_forest(view, current, previous, roots, nroots,
-				    frame);
+		return print_forest(view, current, previous, frame);
 	}
 
 	const size_t *queue = (const size_t *)current->queue->data;
