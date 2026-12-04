@@ -306,17 +306,21 @@ class TreeTests(unittest.TestCase):
         self.assertEqual(self.plain(frame), self.header[:5])
 
     def test_watch_stop_ends_a_frame_cut_short(self):
-        """End the synchronized frame that a stop cuts short"""
-        # Far more text than a terminal holds unread, so the frame can't be
-        # written whole while nothing reads it.
-        pids, _, _ = self.start_tree("x" * 30000)
-        watch = Watch(self, ["--watch=60", "-p", str(pids[0])],
+        """Reset styling and end the synchronized frame that a stop cuts short"""
+        # A long argv[0] keeps the write inside the highlighted command name
+        # when the terminal fills and the stop interrupts it.
+        root = subprocess.Popen(["x" * 120000, "60"], executable=SLEEP)
+        self.addCleanup(root.wait, timeout=2)
+        self.addCleanup(root.terminate)
+        watch = Watch(self, ["--watch=60", "-p", str(root.pid)],
                       terminal=True, rows=1000, cols=1000, env=self.env)
         watch.read_until(SYNC_BEGIN)
+        output = watch.read_until(b"\x1b[97m")
         watch.proc.send_signal(signal.SIGINT)
-        output = watch.read_to_end()
+        output += watch.read_to_end()
         self.assertEqual(watch.proc.wait(timeout=2), -signal.SIGINT)
         self.assertTrue(output.endswith(SHOW_CURSOR + SYNC_END), output[-80:])
+        self.assertEqual(re.findall(rb"\x1b\[[0-9;]*m", output)[-1], b"\x1b[0m")
         # The frame's own end never arrived.
         self.assertNotIn(SYNC_END, output[:-len(SYNC_END)])
 

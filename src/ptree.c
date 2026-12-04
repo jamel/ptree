@@ -124,7 +124,7 @@ static int open_terminal(void)
  * takes nothing for a second, as when its output is paused. */
 static void restore_terminal(int terminal_fd)
 {
-	const char *text = SHOW_CURSOR SYNC_END;
+	const char *text = SGR_RESET SHOW_CURSOR SYNC_END;
 	size_t len = strlen(text);
 
 	while (len > 0) {
