@@ -7,7 +7,7 @@ import sys
 import unittest
 import uuid
 
-from test_watch import PTREE, PYTHON
+from support import PTREE, PYTHON
 
 
 def read_fixture_pids(proc):

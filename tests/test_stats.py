@@ -8,7 +8,7 @@ import sys
 import time
 import unittest
 
-from test_watch import PTREE, SLEEP, Watch
+from support import PTREE, SLEEP, Watch
 
 MARKER = "Buffer memory statistics (bytes):\n"
 MODES = ([], ["--stats"])

@@ -10,8 +10,8 @@ import time
 import unittest
 import uuid
 
-from test_watch import (ED, PTREE, PYTHON, SHOW_CURSOR, SLEEP, SYNC_BEGIN,
-                        SYNC_END, TESTS, Watch)
+from support import (ED, PTREE, PYTHON, SHOW_CURSOR, SLEEP, SYNC_BEGIN,
+                     SYNC_END, TESTS, Watch)
 
 SIZE = r"\d+(?:\.\d)?[KMGT]?"
 

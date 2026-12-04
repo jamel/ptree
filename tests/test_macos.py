@@ -5,7 +5,7 @@ import subprocess
 import sys
 import unittest
 
-from test_watch import PTREE, PYTHON
+from support import PTREE, PYTHON
 
 
 @unittest.skipUnless(sys.platform == "darwin", "macOS backend")
